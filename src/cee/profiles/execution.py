@@ -160,10 +160,11 @@ class CommitmentProfileRunService:
                 normalization_ids=selected_ids,
                 input_ids=selected_input_ids,
             )
+        except RunInputNotFoundError:
+            raise
         except (
             RunEvidenceNotFoundError,
             RunNormalizationNotFoundError,
-            RunInputNotFoundError,
             RunArtifactLineageError,
         ) as exc:
             raise ProfileRunIntegrityError(str(exc)) from exc
