@@ -1,5 +1,6 @@
 import { FormEvent, useEffect, useState } from "react";
 import EvidenceWorkspace from "./EvidenceWorkspace";
+import MatchingWorkspace from "./MatchingWorkspace";
 
 type CaseItem = {
   case_id: string;
@@ -596,11 +597,11 @@ export default function App() {
       </section>
 
       <EvidenceWorkspace caseId={selectedCaseId} />
+      <MatchingWorkspace caseId={selectedCaseId} />
 
       <footer className="text-xs leading-5 text-slate-500">
         Development interface for case intake, source acquisition, extraction, evidence inspection,
-        factual review outcomes, and source-bound normalization. Profile execution and result
-        interpretation remain separate platform increments.
+        source-bound normalization, frozen matching contracts, deterministic execution, and result inspection.
       </footer>
     </main>
   );
