@@ -117,8 +117,6 @@ const TEMPLATE_LABELS: Record<MatchSpec["template_id"], string> = {
   custom: "عقد مخصص",
 };
 
-const INPUT_STATES = new Set(["acquired", "available", "completed"]);
-
 async function readApi<T>(response: Response): Promise<T> {
   if (!response.ok) {
     let message = "فشل الطلب (" + response.status + ")";
@@ -135,16 +133,6 @@ async function readApi<T>(response: Response): Promise<T> {
 
 function clone<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T;
-}
-
-function locatorKind(locator: LocatorType): string {
-  return {
-    csv_row: "csv_row",
-    xlsx_cell: "xlsx_cell",
-    docx_table_cell: "docx_table_cell",
-    html_table_row: "html_table_row",
-    json_path: "json_value",
-  }[locator];
 }
 
 function newBinding(locator: LocatorType, column = 0): Binding {
@@ -211,7 +199,7 @@ function localSpecErrors(spec: MatchSpec): string[] {
   return errors;
 }
 
-function bindingColumn(binding: Binding, locator: LocatorType): number {
+function bindingColumn(binding: Binding): number {
   if (binding.value_selector?.path.length && typeof binding.value_selector.path[0] === "number") {
     return binding.value_selector.path[0] as number;
   }
@@ -243,7 +231,7 @@ export default function MatchingWorkspace({ caseId }: Props) {
   const casePath = "/api/cases/" + encodeURIComponent(caseId);
   const editable = !selectedVersion || selectedVersion.lifecycle_state === "draft";
   const chosenTemplate = templates.find((item) => item.template_id === templateId);
-  const eligibleInputs = inputs.filter((item) => INPUT_STATES.has(item.state) || item.state === "registered");
+  const eligibleInputs = inputs;
 
   async function refreshWorkspace() {
     if (!caseId) return;
@@ -333,7 +321,7 @@ export default function MatchingWorkspace({ caseId }: Props) {
           ...field,
           source_binding: {
             ...field.source_binding,
-            [side]: newBinding(locator, bindingColumn(previous, current.record_grouping[side])),
+            [side]: newBinding(locator, bindingColumn(previous)),
           },
         };
       });
@@ -605,7 +593,7 @@ export default function MatchingWorkspace({ caseId }: Props) {
   function renderBindingEditor(field: MatchField, side: Side) {
     const locator = spec?.record_grouping[side] ?? "csv_row";
     const binding = field.source_binding[side];
-    const column = bindingColumn(binding, locator);
+    const column = bindingColumn(binding);
     return (
       <div className="mt-2 space-y-2 rounded-md bg-slate-50 p-3">
         <p className="text-xs font-semibold text-slate-600">خريطة المصدر {side === "left" ? "الأيسر" : "الأيمن"}</p>
@@ -643,7 +631,7 @@ export default function MatchingWorkspace({ caseId }: Props) {
               <input value={String(binding.locator_match.sheet ?? "")} onChange={(event) => {
                 const value = event.target.value;
                 changeBinding(field.field_id, side, (current) => {
-                  const locatorMatch = { ...current.locator_match, column: Math.max(1, Number(current.locator_match.column ?? 1)) };
+                  const locatorMatch: Record<string, string | number> = { ...current.locator_match, column: Math.max(1, Number(current.locator_match.column ?? 1)) };
                   if (value) locatorMatch.sheet = value;
                   else delete locatorMatch.sheet;
                   return { ...current, locator_match: locatorMatch, value_selector: null };
