@@ -4,7 +4,7 @@ React development workspace for the CEE case, intake, extraction, evidence, revi
 
 ## Run locally
 
-Start the FastAPI development service in one terminal, with the environment variables documented in [Phase A implementation](../docs/PHASE_A_FILE_INTAKE_IMPLEMENTATION.md).
+Start the FastAPI development service in one terminal; see [MAP.md](../MAP.md) for the repository map and local run commands.
 
 In a second terminal:
 
