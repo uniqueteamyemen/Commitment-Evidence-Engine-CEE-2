@@ -31,20 +31,22 @@
 - `.git`
 - بقية ملفات `docs/` غير المذكورة أعلاه: `ACCEPTANCE_MATRIX_v0.1.md`، `END_TO_END_PLATFORM_BUILD_BLUEPRINT_v1.md`، `PHASE_A_FILE_INTAKE_IMPLEMENTATION.md`، `PHASE_D_EXTRACTION_IMPLEMENTATION.md`، `PLATFORM_ARCHITECTURE_v0.1.md`، `PRODUCT_CONTRACT_v0.1.md`، `PRODUCT_PORTFOLIO_AND_ROADMAP_v0.1.md`، `RESEARCH_PROFILE_v0.1.md`
 
-لم تُعدَّل بايتات الملفات المنقولة، باستثناء الملفين المذكورين في «الملفات المعدّلة» أدناه.
+لم تُعدَّل بايتات الملفات المنقولة، باستثناء الملفات المذكورة في «الملفات المعدّلة» أدناه.
 
 ## الملفات المعدّلة
 
 | الملف | التعديل |
 |---|---|
-| `.github/workflows/cee-kernel.yml` | إزالة كل ما يخص الأرشيف وفق البرومبت: مسارات `artifacts/*.tar.xz`، وخطوات التحقق من الأرشيف واستخراجه، ومراجعها في ملخص التشغيل |
-| `frontend/README.md` | استبدال الرابط المكسور إلى `../docs/PHASE_A_FILE_INTAKE_IMPLEMENTATION.md` (غير المنقول) برابط إلى `../MAP.md` |
+| `.github/workflows/cee-kernel.yml` | إزالة أجزاء الأرشيف من البرومبت الأول، وإزالة `paths` من `pull_request` |
+| `.github/workflows/cee-persistence.yml` | إزالة `paths` من `pull_request` |
+| `.github/workflows/cee-frontend.yml` | إزالة `paths` من `pull_request`، واستبدال `npm install` بـ`npm ci` |
+| `frontend/README.md` | استبدال الرابط المكسور إلى `../docs/PHASE_A_FILE_INTAKE_IMPLEMENTATION.md` (غير المنقول) برابط إلى `../MAP.md`، وتحديث أمر التشغيل المحلي إلى `npm ci` |
 
 ## التحقق من التطابق
 
 - عدد الملفات المنسوخة: 113 ملفاً.
-- قبل التعديلين: طابقت SHA-256 لكل الملفات الـ113 نظيرها في المصدر.
-- بعد التعديلين: 111 ملفاً ما زالت مطابقة بالبايت، والملفان المختلفان هما `.github/workflows/cee-kernel.yml` و`frontend/README.md`.
+- قبل أي تعديل: طابقت SHA-256 لكل الملفات الـ113 نظيرها في المصدر.
+- بعد التعديلات المسجلة أعلاه: 109 ملفات ما زالت مطابقة بالبايت، والملفات الأربعة المختلفة هي المذكورة في جدول «الملفات المعدّلة».
 
 ## روابط تشغيلات CI في المستودع الأصلي
 

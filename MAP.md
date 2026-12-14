@@ -28,7 +28,7 @@
 
 ## مسار البيانات من الرفع إلى الحكم
 
-1. **الرفع:** `POST /cases/{case_id}/artifacts` يحفظ البايتات كما هي عبر `LocalFilesystemArtifactStorage`، ويسجّل SHA-256 والطول والارتباط بالمدخل في MySQL. الرفع المكرر يُبقي إدخالاً منفصلاً ويعيد استخدام القطعة نفسها.
+1. **الرفع:** `POST /cases/{case_id}/inputs` (ملف واحد) و`POST /cases/{case_id}/inputs/batch` (عدة ملفات) يحفظان البايتات كما هي عبر `LocalFilesystemArtifactStorage`، ويسجّلان SHA-256 والطول والارتباط بالمدخل في MySQL. الرفع المكرر يُبقي إدخالاً منفصلاً ويعيد استخدام القطعة نفسها.
 2. **الاستحواذ (اختياري):** `POST /cases/{case_id}/sources` يسجّل مصدراً (URL/Sitemap) ومهمة؛ العامل يجلب البايتات ويحفظها قطعةً أصلية مع ملاحظات المصدر.
 3. **الاستخراج:** `POST /cases/{case_id}/inputs/{input_id}/extractions` يضع مهمة؛ العامل ينتج قطعة ابنة منفصلة الهاش، فيها `locator_type`/`locator` لكل مقطع وإصدارات المحللات.
 4. **الدليل:** `POST /cases/{case_id}/evidence` يسجّل دليلاً غير قابل للتغيير من مقطع مستخرج مُتحقَّق منه؛ ثم `review-events` لقرار `accept`/`reject`، و`normalizations` لقيمة مُطبّعة بإصدار وأصل.
@@ -44,4 +44,4 @@ PYTHONPATH=src python examples/minimal_assessment.py
 PYTHONPATH=src python examples/research_source_review.py
 ```
 
-متغيرات بيئة الخدمة الأساسية: `CEE_DATABASE_URL` · `CEE_ARTIFACT_ROOT` · `CEE_DEV_TENANT_ID` · `CEE_DEV_ACTOR_ID`.
+متغيرات بيئة الخدمة: المطلوبة `CEE_DATABASE_URL` و`CEE_DEV_TENANT_ID`؛ ولها افتراضي `CEE_DEV_ACTOR_ID` (الافتراضي `local-developer`) و`CEE_ARTIFACT_ROOT` (الافتراضي `.cee-data/artifacts`).
