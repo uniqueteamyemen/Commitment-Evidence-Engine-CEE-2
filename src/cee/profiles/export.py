@@ -204,7 +204,7 @@ def render_run_report(
         "## Evidence and locators",
         "| Evidence | Source | Media type | Locator | Review state | Review decision |",
         "|---|---|---|---|---|---|",
-    ]
+    ])
     for item in evidence:
         if not isinstance(item, dict):
             continue
