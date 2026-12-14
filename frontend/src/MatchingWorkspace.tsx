@@ -507,6 +507,8 @@ export default function MatchingWorkspace({ caseId }: Props) {
       setSpec(clone(payload.contract.spec));
       setContractName(payload.contract.name);
       setVersions((current) => [...current, payload.contract].sort((a, b) => a.version_number - b.version_number));
+      const list = await readApi<{ contracts: ContractVersion[] }>(await fetch(casePath + "/matching-contracts"));
+      setContracts(list.contracts);
       setLatestRun(null);
       setNotice("أُنشئ إصدار مسودة جديد. الإصدار المعتمد السابق لم يتغير.");
     } catch (reason) {
