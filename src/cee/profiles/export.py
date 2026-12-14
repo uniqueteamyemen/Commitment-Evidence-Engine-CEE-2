@@ -100,6 +100,9 @@ def render_run_report(
     normalizations = profile_input.get("normalizations")
     if not isinstance(normalizations, list):
         normalizations = []
+    input_snapshots = profile_input.get("input_snapshots")
+    if not isinstance(input_snapshots, list):
+        input_snapshots = []
 
     lines = [
         "# CEE Run Export Report",
@@ -151,10 +154,57 @@ def render_run_report(
         f"- source_evidence_id: `{_md(commitment.get('source_evidence_id'))}`",
         f"- source_locator: `{_md(_canonical_json(commitment.get('source_locator')))}`",
         "",
+        "## Inputs and source observations",
+        "| Input | Kind | Original name / URI | Source state as of | Submitted at |",
+        "|---|---|---|---|---|",
+    ]
+    for item in input_snapshots:
+        if not isinstance(item, dict):
+            continue
+        input_label = item.get("original_name") or item.get("source_uri") or item.get("input_id")
+        lines.append(
+            "| `{}` | {} | {} | `{}` | {} |".format(
+                _md(item.get("input_id")),
+                _md(item.get("kind")),
+                _md(input_label),
+                _md(item.get("source_state")),
+                _md(item.get("submitted_at")),
+            )
+        )
+        observations = item.get("source_observations")
+        if isinstance(observations, list):
+            for observation in observations:
+                if not isinstance(observation, dict):
+                    continue
+                lines.append(
+                    "  - Observation `{}`: outcome=`{}`, checked_at=`{}`, failure=`{}`, HTTP=`{}`, records=`{}`".format(
+                        _md(observation.get("source_id")),
+                        _md(observation.get("outcome")),
+                        _md(observation.get("checked_at")),
+                        _md(observation.get("failure_code")),
+                        _md(observation.get("http_status")),
+                        _md(observation.get("record_count")),
+                    )
+                )
+        artifacts = item.get("artifacts")
+        if isinstance(artifacts, list):
+            for artifact in artifacts:
+                if isinstance(artifact, dict):
+                    lines.append(
+                        "  - Artifact `{}`: relation=`{}`, SHA-256=`{}`, media={}, bytes={}".format(
+                            _md(artifact.get("artifact_id")),
+                            _md(artifact.get("relation_kind")),
+                            _md(artifact.get("artifact_sha256")),
+                            _md(artifact.get("media_type")),
+                            _md(artifact.get("byte_length")),
+                        )
+                    )
+    lines.extend([
+        "",
         "## Evidence and locators",
         "| Evidence | Source | Media type | Locator | Review state | Review decision |",
         "|---|---|---|---|---|---|",
-    ]
+    ])
     for item in evidence:
         if not isinstance(item, dict):
             continue

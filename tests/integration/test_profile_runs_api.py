@@ -259,6 +259,60 @@ class CommitmentProfileRunIntegrationTests(unittest.TestCase):
         self.assertEqual(created["manifest"]["profile_id"], "commitment.quantity_threshold")
         self.assertEqual(created["manifest"]["profile_version"], "0.1")
         self.assertEqual(len(created["manifest"]["evidence_refs"]), 2)
+
+        # The registry lists all domain profiles but grants production execution
+        # only to implemented profile versions with a registered handler.
+        catalogue = self.client.get("/profiles")
+        self.assertEqual(catalogue.status_code, 200, catalogue.text)
+        catalogue_by_id = {item["profile_id"]: item for item in catalogue.json()["profiles"]}
+        self.assertTrue(catalogue_by_id["commitment.quantity_threshold"]["production_runner_available"])
+        self.assertFalse(catalogue_by_id["research.claim_source_review"]["production_runner_available"])
+        self.assertFalse(catalogue_by_id["historical.juncture_attention"]["production_runner_available"])
+        experimental = self.client.post(
+            f"/cases/{case_id}/profile-runs",
+            json={
+                "profile_id": "research.claim_source_review",
+                "profile_version": "0.1",
+                "as_of": run_as_of.isoformat(),
+                "input": {},
+            },
+        )
+        self.assertEqual(experimental.status_code, 409, experimental.text)
+
+        generic = self.client.post(
+            f"/cases/{case_id}/profile-runs",
+            json={
+                "profile_id": "commitment.quantity_threshold",
+                "profile_version": "0.1",
+                "as_of": run_as_of.isoformat(),
+                "input": {
+                    "commitment": json.loads(canonical_bytes(c0.to_dict()).decode("utf-8")),
+                    "normalization_ids": [normalization["normalization_id"]],
+                    "input_ids": [c0_input["input_id"], event_input["input_id"]],
+                },
+            },
+        )
+        self.assertEqual(generic.status_code, 201, generic.text)
+        generic_run = generic.json()
+        self.assertEqual(generic_run["manifest"]["profile_id"], "commitment.quantity_threshold")
+        self.assertEqual(
+            {item["input_id"] for item in generic_run["manifest"]["inputs"]},
+            {c0_input["input_id"], event_input["input_id"]},
+        )
+        generic_export = self.client.get(
+            f"/cases/{case_id}/runs/{generic_run['run_id']}/export"
+        )
+        self.assertEqual(generic_export.status_code, 200, generic_export.text)
+        generic_snapshots = generic_export.json()["package"]["profile_input"]["input_snapshots"]
+        self.assertEqual(
+            {item["input_id"] for item in generic_snapshots},
+            {c0_input["input_id"], event_input["input_id"]},
+        )
+        for item in generic_snapshots:
+            self.assertTrue(item["source_observations"], item)
+            outcomes = {observation["outcome"] for observation in item["source_observations"]}
+            expected_state = next(iter(outcomes)) if len(outcomes) == 1 else "multiple_observations"
+            self.assertEqual(item["source_state"], expected_state, item)
         normalized_ref = next(
             item for item in created["manifest"]["evidence_refs"]
             if item["evidence_id"] == event_evidence["evidence_id"]
@@ -277,7 +331,7 @@ class CommitmentProfileRunIntegrationTests(unittest.TestCase):
 
         listed = self.client.get(f"/cases/{case_id}/runs")
         self.assertEqual(listed.status_code, 200, listed.text)
-        self.assertEqual(listed.json()["total"], 1)
+        self.assertEqual(listed.json()["total"], 2)
         detail = self.client.get(
             f"/cases/{case_id}/runs/{created['run_id']}"
         )
@@ -307,6 +361,8 @@ class CommitmentProfileRunIntegrationTests(unittest.TestCase):
         self.assertTrue(export_ok, export_errors)
         report = bundle["report_markdown"]
         self.assertIn("PARTIALLY_FULFILLED", report)
+        self.assertIn("Inputs and source observations", report)
+        self.assertIn("acquired", report)
         self.assertIn(event_evidence["evidence_id"], report)
         self.assertIn(normalization["normalization_id"], report)
         for evidence_ref in created["manifest"]["evidence_refs"]:

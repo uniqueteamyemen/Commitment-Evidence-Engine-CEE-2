@@ -54,6 +54,13 @@
 | `tests/integration/test_profile_runs_api.py` | تغطية تكامل MySQL لمساري التصدير وإعادة التقييم |
 | `frontend/src/App.tsx` | ربط مساحة بناء عقود المطابقة بتطبيق الواجهة |
 | `frontend/src/MatchingWorkspace.tsx` | واجهة عربية لبناء العقود وتعديل خرائط المصدرين والاعتماد والتجميد والإصدارات وتشغيل المطابقة وعرض النتائج |
+| `src/cee/profiles/runner.py` | سجل تشغيل حتمي حسب البروفايل والإصدار؛ يرفض التجريبي والمرجعي، ويمنع التنفيذ المتزامن للبروفايلات التي تتطلب عاملاً دائماً |
+| `src/cee/profiles/routes.py` | إضافة `GET /profiles` و`POST /cases/{case_id}/profile-runs` وتمرير المسار القديم عبر سجل التشغيل نفسه |
+| `src/cee/runtime/repository.py` | تحميل المدخلات وروابط القطع وملاحظات المصادر ضمن tenant/case محددين |
+| `src/cee/profiles/execution.py` | تثبيت `input_snapshots` وحالات المصادر المرئية عند `as_of` وبناء `RunManifest.inputs` من روابط المصدر الفريدة |
+| `src/cee/profiles/export.py` | إظهار حالة المدخلات وملاحظات المصادر والقطع وبصماتها في التقرير البشري |
+| `tests/test_profile_runner.py` | اختبارات سياسة إتاحة البروفايلات، الإصدار، التغطية الموثوقة، والعامل الدائم |
+| `tests/integration/test_profile_runs_api.py` | اختبار المسار العام وحظر التجريبي وإثبات لقطة المدخلات في التصدير |
  
 ## التحقق من التطابق
 

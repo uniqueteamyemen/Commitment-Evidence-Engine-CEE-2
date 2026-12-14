@@ -12,7 +12,7 @@ from uuid import uuid4
 from ..evidence.service import EvidenceService
 from ..judge import RULESET_VERSION
 from ..platform import require_executable_profile, seal_assessment
-from ..runtime.contracts import RunEvidenceRef, RunManifest
+from ..runtime.contracts import RunEvidenceRef, RunInputRef, RunManifest
 from ..schema import (
     EvidenceRecord,
     FrozenCommitment,
@@ -32,6 +32,7 @@ from ..runtime.repository import (
     RunCaseNotFoundError,
     RunEvidenceNotFoundError,
     RunNormalizationNotFoundError,
+    RunInputNotFoundError,
 )
 
 
@@ -100,6 +101,7 @@ class CommitmentProfileRunService:
         commitment: FrozenCommitment,
         normalization_ids: Sequence[str],
         as_of: datetime | str,
+        input_ids: Sequence[str] = (),
     ) -> dict[str, Any]:
         if not isinstance(commitment, FrozenCommitment):
             raise ProfileRunInputError("a hash-sealed FrozenCommitment is required")
@@ -139,6 +141,15 @@ class CommitmentProfileRunService:
             raise ProfileRunInputError("normalization_ids must contain non-empty IDs")
         if len(selected_ids) != len(set(selected_ids)):
             raise ProfileRunInputError("normalization_ids cannot contain duplicates")
+        if not isinstance(input_ids, (tuple, list)):
+            raise ProfileRunInputError("input_ids must be a list")
+        selected_input_ids = tuple(input_ids)
+        if len(selected_input_ids) > 500:
+            raise ProfileRunInputError("input_ids cannot exceed 500")
+        if any(not isinstance(value, str) or not value.strip() for value in selected_input_ids):
+            raise ProfileRunInputError("input_ids must contain non-empty IDs")
+        if len(selected_input_ids) != len(set(selected_input_ids)):
+            raise ProfileRunInputError("input_ids cannot contain duplicates")
 
         c0_source_id = commitment.source_evidence_id
         try:
@@ -147,7 +158,10 @@ class CommitmentProfileRunService:
                 case_id=case_id,
                 evidence_ids=(c0_source_id,),
                 normalization_ids=selected_ids,
+                input_ids=selected_input_ids,
             )
+        except RunInputNotFoundError:
+            raise
         except (
             RunEvidenceNotFoundError,
             RunNormalizationNotFoundError,
@@ -161,6 +175,12 @@ class CommitmentProfileRunService:
         source_artifacts = context["source_artifacts"]
         extraction_artifacts = context["extraction_artifacts"]
         source_observations = context["source_observations"]
+        input_rows = context["input_rows"]
+        input_artifact_links = context["input_artifact_links"]
+        input_artifacts = context["input_artifacts"]
+        input_source_observations = {
+            item.source_id: item for item in context["input_source_observations"]
+        }
 
         # Every selected normalization contributes its owning evidence identity.
         for row in normalization_rows.values():
@@ -193,6 +213,12 @@ class CommitmentProfileRunService:
             source_artifacts.update(additional["source_artifacts"])
             extraction_artifacts.update(additional["extraction_artifacts"])
             source_observations.update(additional["source_observations"])
+            input_rows.update(additional["input_rows"])
+            input_artifact_links.extend(additional["input_artifact_links"])
+            input_artifacts.update(additional["input_artifacts"])
+            input_source_observations.update({
+                item.source_id: item for item in additional["input_source_observations"]
+            })
 
         if c0_source_id not in evidence_rows:
             raise ProfileRunIntegrityError("C0 source evidence is not present in the case")
@@ -339,6 +365,112 @@ class CommitmentProfileRunService:
         except (TypeError, ValueError) as exc:
             raise ProfileRunInputError(str(exc)) from exc
 
+        # Freeze input and source observations visible at as_of. Mutable current
+        # input state is intentionally excluded because no input-state event log exists.
+        for input_row in input_rows.values():
+            submitted_at = parse_timestamp(input_row.submitted_at, "input.submitted_at")
+            if submitted_at > cutoff:
+                raise ProfileRunInputError(
+                    f"input {input_row.input_id} was submitted after run.as_of"
+                )
+
+        artifacts_by_input: dict[str, list[dict[str, Any]]] = {}
+        unique_input_links = {
+            (link.input_id, link.artifact_id): link for link in input_artifact_links
+        }
+        for link in unique_input_links.values():
+            linked_at = parse_timestamp(link.linked_at, "input_artifact.linked_at")
+            artifact = input_artifacts.get(link.artifact_id)
+            if artifact is None:
+                continue
+            artifact_created_at = parse_timestamp(artifact.created_at, "artifact.created_at")
+            if linked_at > cutoff or artifact_created_at > cutoff:
+                continue
+            artifacts_by_input.setdefault(link.input_id, []).append({
+                "artifact_id": artifact.artifact_id,
+                "artifact_sha256": artifact.artifact_sha256,
+                "artifact_kind": artifact.artifact_kind,
+                "media_type": artifact.media_type,
+                "byte_length": artifact.byte_length,
+                "parent_artifact_id": artifact.parent_artifact_id,
+                "relation_kind": link.relation_kind,
+                "linked_at": format_timestamp(linked_at),
+                "created_at": format_timestamp(artifact_created_at),
+            })
+
+        observations_by_input: dict[str, list[dict[str, Any]]] = {}
+        for observation in input_source_observations.values():
+            created_at = parse_timestamp(observation.created_at, "source_observation.created_at")
+            checked_at = (
+                parse_timestamp(observation.checked_at, "source_observation.checked_at")
+                if observation.checked_at is not None else None
+            )
+            if created_at > cutoff or (checked_at is not None and checked_at > cutoff):
+                continue
+            observations_by_input.setdefault(observation.input_id, []).append({
+                "source_id": observation.source_id,
+                "source_kind": observation.source_kind,
+                "outcome": observation.outcome,
+                "requested_uri": observation.requested_uri,
+                "final_uri": observation.final_uri,
+                "checked_at": format_timestamp(checked_at) if checked_at else None,
+                "created_at": format_timestamp(created_at),
+                "http_status": observation.http_status,
+                "record_count": observation.record_count,
+                "byte_count": observation.byte_count,
+                "extracted_char_count": observation.extracted_char_count,
+                "failure_code": observation.failure_code,
+            })
+
+        input_snapshots: list[dict[str, Any]] = []
+        run_input_refs: list[RunInputRef] = []
+        evidence_ids_by_input: dict[str, list[str]] = {}
+        for evidence_ref in evidence_refs:
+            evidence_ids_by_input.setdefault(evidence_ref.input_id, []).append(
+                evidence_ref.evidence_id
+            )
+        for input_id, input_row in sorted(input_rows.items()):
+            visible_observations = sorted(
+                observations_by_input.get(input_id, []),
+                key=lambda item: (item["created_at"], item["source_id"]),
+            )
+            visible_artifacts = sorted(
+                artifacts_by_input.get(input_id, []),
+                key=lambda item: (item["created_at"], item["artifact_id"]),
+            )
+            outcomes = sorted({item["outcome"] for item in visible_observations})
+            source_state = (
+                "not_observed_as_of" if not visible_observations
+                else outcomes[0] if len(outcomes) == 1
+                else "multiple_observations"
+            )
+            input_snapshots.append({
+                "input_id": input_id,
+                "kind": input_row.kind,
+                "original_name": input_row.original_name,
+                "source_uri": input_row.source_uri,
+                "declared_media_type": input_row.declared_media_type,
+                "submitted_at": format_timestamp(input_row.submitted_at),
+                "source_state": source_state,
+                "source_observations": visible_observations,
+                "artifacts": visible_artifacts,
+            })
+            primary_artifacts = [
+                item for item in visible_artifacts
+                if item["relation_kind"] in {
+                    "original_input",
+                    "duplicate_of_existing",
+                    "source_capture",
+                    "source_capture_duplicate",
+                }
+            ]
+            if len(primary_artifacts) == 1:
+                run_input_refs.append(RunInputRef(
+                    input_id=input_id,
+                    artifact_sha256=primary_artifacts[0]["artifact_sha256"],
+                    evidence_ids=tuple(evidence_ids_by_input.get(input_id, [])),
+                ))
+
         run_id = f"run-{uuid4().hex}"
         assessment_id = f"assessment-{uuid4().hex}"
         result = assess_commitment(
@@ -389,6 +521,7 @@ class CommitmentProfileRunService:
             ],
             "normalizations": normalization_snapshots,
             "signals": [item.to_dict() for item in signals],
+            "input_snapshots": input_snapshots,
             "as_of": format_timestamp(cutoff),
         }
         profile_input_bytes = canonical_bytes(profile_input)
@@ -404,7 +537,7 @@ class CommitmentProfileRunService:
             as_of=cutoff,
             software_commit_sha=self.software_commit_sha,
             created_at=datetime.now(timezone.utc),
-            inputs=(),
+            inputs=tuple(run_input_refs),
             evidence_refs=tuple(evidence_refs),
             profile_input_sha256=profile_input_sha256,
         )

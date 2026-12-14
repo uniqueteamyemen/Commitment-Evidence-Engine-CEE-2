@@ -27,11 +27,22 @@ from .replay import (
     ReplayVersionMismatchError,
     replay_commitment_run,
 )
+from .runner import (
+    ProfileRunnerCoverageError,
+    ProfileRunnerInputContractError,
+    ProfileRunnerNotFoundError,
+    ProfileRunnerRegistry,
+    ProfileRunnerRequiresWorkerError,
+    ProfileRunnerUnavailableError,
+    ProfileRunnerVersionError,
+)
+from ..platform import get_profile
 from ..runtime.repository import (
     RunArtifactLineageError,
     RunCaseNotFoundError,
     RunEvidenceNotFoundError,
     RunNormalizationNotFoundError,
+    RunInputNotFoundError,
     RunNotFoundError,
     RunStoredResultIntegrityError,
 )
@@ -43,6 +54,16 @@ class CommitmentProfileRunRequest(BaseModel):
     as_of: datetime
     commitment: dict[str, Any]
     normalization_ids: list[str] = Field(default_factory=list, max_length=500)
+    input_ids: list[str] = Field(default_factory=list, max_length=500)
+
+
+class GenericProfileRunRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    profile_id: str = Field(min_length=1, max_length=160)
+    profile_version: str = Field(min_length=1, max_length=40)
+    as_of: datetime
+    input: dict[str, Any]
 
 
 def _construct_dataclass(model: type, payload: Any, *, field_name: str):
@@ -109,27 +130,93 @@ def build_profile_run_router(
     context_dependency: Callable[[], Any],
 ) -> APIRouter:
     router = APIRouter()
+    registry = ProfileRunnerRegistry()
 
-    @router.post("/cases/{case_id}/runs", status_code=201)
-    def execute_commitment_profile(
+    def commitment_handler(
+        *,
+        tenant_id: str,
         case_id: str,
-        request: CommitmentProfileRunRequest,
-        context: Any = Depends(context_dependency),
+        as_of: datetime,
+        profile_input: dict[str, Any],
+        coverage_contract: Any = None,
+    ) -> dict[str, Any]:
+        allowed = {"commitment", "normalization_ids", "input_ids"}
+        extra = set(profile_input) - allowed
+        if extra:
+            raise ProfileRunnerInputContractError(
+                "commitment profile input contains unsupported fields: "
+                + ", ".join(sorted(extra))
+            )
+        if "commitment" not in profile_input:
+            raise ProfileRunnerInputContractError("commitment profile input requires commitment")
+        if coverage_contract is not None:
+            raise ProfileRunnerCoverageError(
+                "commitment runner does not accept an externally supplied coverage object"
+            )
+        normalization_ids = profile_input.get("normalization_ids", [])
+        input_ids = profile_input.get("input_ids", [])
+        if not isinstance(normalization_ids, list):
+            raise ProfileRunnerInputContractError("normalization_ids must be a list")
+        if not isinstance(input_ids, list):
+            raise ProfileRunnerInputContractError("input_ids must be a list")
+        commitment = parse_frozen_commitment(profile_input["commitment"])
+        return service.execute(
+            tenant_id=tenant_id,
+            case_id=case_id,
+            commitment=commitment,
+            normalization_ids=normalization_ids,
+            input_ids=input_ids,
+            as_of=as_of,
+        )
+
+    registry.register(
+        profile_id=service.PROFILE_ID,
+        profile_version=get_profile(service.PROFILE_ID).version,
+        input_contract={
+            "required": ["commitment"],
+            "optional": ["normalization_ids", "input_ids"],
+            "maximum_items": 500,
+            "description": "Frozen commitment plus selected normalization and input IDs.",
+        },
+        execution_mode="short_sync",
+        coverage_policy="not_required",
+        handler=commitment_handler,
+    )
+
+    def execute_registered(
+        *,
+        case_id: str,
+        profile_id: str,
+        profile_version: str,
+        as_of: datetime,
+        profile_input: dict[str, Any],
+        context: Any,
     ) -> dict[str, Any]:
         try:
-            commitment = parse_frozen_commitment(request.commitment)
-            return service.execute(
+            return registry.execute(
+                profile_id=profile_id,
+                profile_version=profile_version,
                 tenant_id=context.tenant_id,
                 case_id=case_id,
-                commitment=commitment,
-                normalization_ids=request.normalization_ids,
-                as_of=request.as_of,
+                as_of=as_of,
+                profile_input=profile_input,
             )
+        except ProfileRunnerNotFoundError as exc:
+            raise HTTPException(status_code=404, detail="profile not found") from exc
+        except (
+            ProfileRunnerUnavailableError,
+            ProfileRunnerVersionError,
+            ProfileRunnerRequiresWorkerError,
+            ProfileRunnerCoverageError,
+        ) as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except ProfileRunnerInputContractError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
         except ProfileRunConfigurationError as exc:
             raise HTTPException(status_code=503, detail="profile run software revision is not configured") from exc
         except RunCaseNotFoundError as exc:
             raise HTTPException(status_code=404, detail="case not found") from exc
-        except (RunEvidenceNotFoundError, RunNormalizationNotFoundError) as exc:
+        except (RunEvidenceNotFoundError, RunNormalizationNotFoundError, RunInputNotFoundError) as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         except (ProfileRunInputError, SchemaValidationError, ValueError) as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -138,6 +225,44 @@ def build_profile_run_router(
                 status_code=500,
                 detail="stored profile input failed evidence or artifact integrity verification",
             ) from exc
+
+    @router.get("/profiles")
+    def list_runner_profiles() -> dict[str, Any]:
+        return {"profiles": registry.describe()}
+
+    @router.post("/cases/{case_id}/profile-runs", status_code=201)
+    def execute_registered_profile(
+        case_id: str,
+        request: GenericProfileRunRequest,
+        context: Any = Depends(context_dependency),
+    ) -> dict[str, Any]:
+        return execute_registered(
+            case_id=case_id,
+            profile_id=request.profile_id,
+            profile_version=request.profile_version,
+            as_of=request.as_of,
+            profile_input=request.input,
+            context=context,
+        )
+
+    @router.post("/cases/{case_id}/runs", status_code=201)
+    def execute_commitment_profile(
+        case_id: str,
+        request: CommitmentProfileRunRequest,
+        context: Any = Depends(context_dependency),
+    ) -> dict[str, Any]:
+        return execute_registered(
+            case_id=case_id,
+            profile_id=service.PROFILE_ID,
+            profile_version=get_profile(service.PROFILE_ID).version,
+            as_of=request.as_of,
+            profile_input={
+                "commitment": request.commitment,
+                "normalization_ids": request.normalization_ids,
+                "input_ids": request.input_ids,
+            },
+            context=context,
+        )
 
     @router.get("/cases/{case_id}/runs")
     def list_profile_runs(
