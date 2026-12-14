@@ -43,3 +43,5 @@ PYTHONPATH=src:tests python -m unittest discover -s tests -v
 PYTHONPATH=src python examples/minimal_assessment.py
 PYTHONPATH=src python examples/research_source_review.py
 ```
+
+متغيرات بيئة الخدمة الأساسية: `CEE_DATABASE_URL` · `CEE_ARTIFACT_ROOT` · `CEE_DEV_TENANT_ID` · `CEE_DEV_ACTOR_ID`.
