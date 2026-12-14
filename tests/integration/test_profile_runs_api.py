@@ -13,6 +13,7 @@ from fastapi.testclient import TestClient
 
 from cee.api import RequestContext, create_app
 from cee.jobs.worker import JobHandlerRegistry, JobWorker
+from cee.profiles.export import verify_export_bundle
 from cee.runtime.contracts import JobStage
 from cee.persistence.database import build_engine, build_session_factory
 from cee.persistence.models import RunManifestRow, AssessmentResultRow, TenantRow
@@ -289,6 +290,28 @@ class CommitmentProfileRunIntegrationTests(unittest.TestCase):
             detail.json()["output_sha256"],
             created["result"]["output_sha256"],
         )
+
+        exported = self.client.get(
+            f"/cases/{case_id}/runs/{created['run_id']}/export"
+        )
+        self.assertEqual(exported.status_code, 200, exported.text)
+        bundle = exported.json()
+        self.assertEqual(bundle["format"], "cee.profile-run-export/1.0")
+        self.assertEqual(bundle["run_id"], created["run_id"])
+        self.assertEqual(bundle["package"]["manifest"], created["manifest"])
+        self.assertEqual(
+            bundle["package"]["result"]["output_sha256"],
+            created["result"]["output_sha256"],
+        )
+        export_ok, export_errors = verify_export_bundle(bundle)
+        self.assertTrue(export_ok, export_errors)
+        report = bundle["report_markdown"]
+        self.assertIn("PARTIALLY_FULFILLED", report)
+        self.assertIn(event_evidence["evidence_id"], report)
+        self.assertIn(normalization["normalization_id"], report)
+        for evidence_ref in created["manifest"]["evidence_refs"]:
+            if evidence_ref["review_decision_id"]:
+                self.assertIn(evidence_ref["review_decision_id"], report)
 
         with self.session_factory() as session:
             manifest_row = session.execute(

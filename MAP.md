@@ -32,7 +32,7 @@
 2. **الاستحواذ (اختياري):** `POST /cases/{case_id}/sources` يسجّل مصدراً (URL/Sitemap) ومهمة؛ العامل يجلب البايتات ويحفظها قطعةً أصلية مع ملاحظات المصدر.
 3. **الاستخراج:** `POST /cases/{case_id}/inputs/{input_id}/extractions` يضع مهمة؛ العامل ينتج قطعة ابنة منفصلة الهاش، فيها `locator_type`/`locator` لكل مقطع وإصدارات المحللات.
 4. **الدليل:** `POST /cases/{case_id}/evidence` يسجّل دليلاً غير قابل للتغيير من مقطع مستخرج مُتحقَّق منه؛ ثم `review-events` لقرار `accept`/`reject`، و`normalizations` لقيمة مُطبّعة بإصدار وأصل.
-5. **الحكم:** `POST /cases/{case_id}/runs` يقبل `normalization_ids`؛ `CommitmentProfileRunService` يعيد التحقق من ربط كل تطبيع بمقطعه، ثم ينادي `judge()` دون تغييره، ويُغلّف النتيجة بـ`seal_assessment()` ويحفظها.
+5. **الحكم:** `POST /cases/{case_id}/runs` يقبل `normalization_ids`؛ `CommitmentProfileRunService` يعيد التحقق من ربط كل تطبيع بمقطعه، ثم ينادي `judge()` دون تغييره، ويُغلّف النتيجة بـ`seal_assessment()` ويحفظها. ويُصدَّر من `run_id` عبر `GET /cases/{case_id}/runs/{run_id}/export` تقرير بشري وحزمة آلية قابلة للتحقق.
 6. **المطابقة الحتمية** مسار موازٍ منفصل عبر `/matching-contracts` و`/matching-runs`، ولا يُغذّي حكم الالتزام.
 
 ## أربعة أوامر تشغيل محلي
