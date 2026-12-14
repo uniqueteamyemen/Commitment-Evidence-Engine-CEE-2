@@ -5,13 +5,15 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Any, Sequence
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 
 from ..schema import sha256_hex
 from ..persistence.models import (
     AssessmentResultRow,
     ArtifactRow,
+    CaseInputRow,
     CaseRow,
+    InputArtifactRow,
     EvidenceNormalizationRow,
     EvidenceRecordRow,
     RunManifestRow,
@@ -29,6 +31,10 @@ class RunEvidenceNotFoundError(LookupError):
 
 class RunNormalizationNotFoundError(LookupError):
     """One or more selected normalization records are not visible in the case."""
+
+
+class RunInputNotFoundError(LookupError):
+    """One or more selected input records are not visible in the case."""
 
 
 class RunArtifactLineageError(RuntimeError):
@@ -68,13 +74,17 @@ class ProfileRunRepository:
         case_id: str,
         evidence_ids: Sequence[str],
         normalization_ids: Sequence[str],
+        input_ids: Sequence[str] = (),
     ) -> dict[str, Any]:
         requested_evidence = set(evidence_ids)
         requested_normalizations = set(normalization_ids)
+        requested_inputs = set(input_ids)
         if len(requested_evidence) != len(evidence_ids):
             raise ValueError("evidence_ids must be unique")
         if len(requested_normalizations) != len(normalization_ids):
             raise ValueError("normalization_ids must be unique")
+        if len(requested_inputs) != len(input_ids):
+            raise ValueError("input_ids must be unique")
 
         with self._session_factory() as session:
             case = session.execute(
@@ -135,7 +145,53 @@ class ProfileRunRepository:
                 source_artifact_ids.add(source["artifact_id"])
                 extraction_artifact_ids.add(evidence.artifact_id)
 
-            artifact_ids = source_artifact_ids | extraction_artifact_ids
+            observation_filters = []
+            if source_ids:
+                observation_filters.append(SourceObservationRow.source_id.in_(sorted(source_ids)))
+            if requested_inputs:
+                observation_filters.append(SourceObservationRow.input_id.in_(sorted(requested_inputs)))
+            input_source_observations = list(
+                session.execute(
+                    select(SourceObservationRow).where(
+                        SourceObservationRow.tenant_id == tenant_id,
+                        SourceObservationRow.case_id == case_id,
+                        or_(*observation_filters),
+                    )
+                ).scalars().all()
+            ) if observation_filters else []
+            source_observation_by_id = {
+                row.source_id: row for row in input_source_observations
+            }
+            if not source_ids.issubset(source_observation_by_id):
+                raise RunArtifactLineageError("one or more referenced source observations are missing")
+
+            selected_input_ids = requested_inputs | {
+                row.input_id for row in input_source_observations
+            }
+            input_rows = list(
+                session.execute(
+                    select(CaseInputRow).where(
+                        CaseInputRow.tenant_id == tenant_id,
+                        CaseInputRow.case_id == case_id,
+                        CaseInputRow.input_id.in_(sorted(selected_input_ids)),
+                    )
+                ).scalars().all()
+            ) if selected_input_ids else []
+            input_by_id = {row.input_id: row for row in input_rows}
+            if set(input_by_id) != selected_input_ids:
+                raise RunInputNotFoundError("one or more selected input IDs are unavailable")
+
+            input_artifact_links = list(
+                session.execute(
+                    select(InputArtifactRow).where(
+                        InputArtifactRow.tenant_id == tenant_id,
+                        InputArtifactRow.case_id == case_id,
+                        InputArtifactRow.input_id.in_(sorted(selected_input_ids)),
+                    )
+                ).scalars().all()
+            ) if selected_input_ids else []
+            linked_artifact_ids = {row.artifact_id for row in input_artifact_links}
+            artifact_ids = source_artifact_ids | extraction_artifact_ids | linked_artifact_ids
             artifacts = list(
                 session.execute(
                     select(ArtifactRow).where(
@@ -146,22 +202,10 @@ class ProfileRunRepository:
                 ).scalars().all()
             ) if artifact_ids else []
             artifact_by_id = {row.artifact_id: row for row in artifacts}
-            if set(artifact_by_id) != artifact_ids:
+            if not (source_artifact_ids | extraction_artifact_ids).issubset(artifact_by_id):
                 raise RunArtifactLineageError("one or more referenced source/extraction artifacts are missing")
-
-            source_observations = list(
-                session.execute(
-                    select(SourceObservationRow).where(
-                        SourceObservationRow.tenant_id == tenant_id,
-                        SourceObservationRow.case_id == case_id,
-                        SourceObservationRow.source_id.in_(sorted(source_ids)),
-                    )
-                ).scalars().all()
-            ) if source_ids else []
-            source_observation_by_id = {row.source_id: row for row in source_observations}
-            if set(source_observation_by_id) != source_ids:
-                raise RunArtifactLineageError("one or more source observations are missing")
-
+            if not linked_artifact_ids.issubset(artifact_by_id):
+                raise RunArtifactLineageError("one or more input-linked artifacts are missing")
             return {
                 "case": case,
                 "evidence_rows": {row.evidence_id: row for row in evidence_rows},
@@ -177,6 +221,13 @@ class ProfileRunRepository:
                     for artifact_id in extraction_artifact_ids
                 },
                 "source_observations": source_observation_by_id,
+                "input_rows": input_by_id,
+                "input_artifact_links": input_artifact_links,
+                "input_artifacts": {
+                    artifact_id: artifact_by_id[artifact_id]
+                    for artifact_id in linked_artifact_ids
+                },
+                "input_source_observations": input_source_observations,
             }
 
     def persist_run(
