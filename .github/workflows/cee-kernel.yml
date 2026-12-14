@@ -2,15 +2,6 @@ name: CEE Kernel Verification
 
 on:
   pull_request:
-    paths:
-      - ".github/workflows/cee-kernel.yml"
-      - "README.md"
-      - "docs/**"
-      - "src/**"
-      - "tests/**"
-      - "examples/**"
-      - "pyproject.toml"
-      - ".source-materialize.trigger"
   push:
     branches: ["main"]
 
