@@ -14,14 +14,14 @@
 | `src/cee/acquisition/` | استحواذ URL/Sitemap ضمن حدود الشبكة | `SourceAcquisitionService`، `handle_job` |
 | `src/cee/extraction/` | استخراج حسب الصيغة مع مواضع المصدر وإصدارات المحللات | `ExtractionService`، `build_extraction_service()` |
 | `src/cee/evidence/` | تسجيل الأدلة والمراجعة والتطبيع والفحص | `EvidenceService`، `build_evidence_router()` |
-| `src/cee/matching/` | مطابقة سجلات حتمية بعقود قابلة للتجميد وإعادة التشغيل | `execute_matching()`، `MatchingService` |
+| `src/cee/matching/` | مواصفات عقود المطابقة، ربط الحقول بالمصادر، دورة المسودة/الاعتماد/الإصدارات، والتنفيذ الحتمي | `validate_contract_spec()`، `MatchingService`، `execute_matching()` |
 | `src/cee/profiles/` | تنفيذ بروفايل الالتزام المحفوظ ومسارات `/runs` | `CommitmentProfileRunService`، `build_profile_run_router()` |
 | `src/cee/jobs/` | مهام دائمة، قفل بالإيجار، إعادة المحاولة، الإلغاء | `JobWorker`، `JobHandlerRegistry` |
 | `src/cee/runtime/` | عقود التشغيل والمراحل والمدخلات | `JobStage`، `PipelineJob` |
 | `src/cee/persistence/` | محرك SQLAlchemy والنماذج | `build_engine()`، `build_session_factory()` |
 | `src/cee/worker.py` | CLI العامل | `main()` |
 | `migrations/` | ترحيلات Alembic | `migrations/env.py` |
-| `frontend/` | واجهة React/Vite للمراجعة والتطبيع | `frontend/src/main.tsx` |
+| `frontend/` | واجهة React/Vite لاستقبال الملفات ومراجعة الأدلة وتطبيعها وبناء عقود المطابقة وتشغيلها | `frontend/src/App.tsx`، `EvidenceWorkspace`، `MatchingWorkspace` |
 | `tests/` | اختبارات الوحدة والتكامل | `tests/test_judge.py`، `tests/integration/` |
 | `examples/` | مثالا الالتزام والبحث ببيانات تركيبية | `examples/minimal_assessment.py` |
 | `.github/workflows/` | حراس CI الثلاثة: Kernel وMySQL وFrontend | `cee-kernel.yml` |
@@ -33,7 +33,9 @@
 3. **الاستخراج:** `POST /cases/{case_id}/inputs/{input_id}/extractions` يضع مهمة؛ العامل ينتج قطعة ابنة منفصلة الهاش، فيها `locator_type`/`locator` لكل مقطع وإصدارات المحللات.
 4. **الدليل:** `POST /cases/{case_id}/evidence` يسجّل دليلاً غير قابل للتغيير من مقطع مستخرج مُتحقَّق منه؛ ثم `review-events` لقرار `accept`/`reject`، و`normalizations` لقيمة مُطبّعة بإصدار وأصل.
 5. **الحكم:** `POST /cases/{case_id}/runs` يقبل `normalization_ids`؛ `CommitmentProfileRunService` يعيد التحقق من ربط كل تطبيع بمقطعه، ثم ينادي `judge()` دون تغييره، ويُغلّف النتيجة بـ`seal_assessment()` ويحفظها. ويُصدَّر من `run_id` عبر `GET /cases/{case_id}/runs/{run_id}/export` تقرير بشري وحزمة آلية قابلة للتحقق، ويُعاد تقييمه عبر `POST /cases/{case_id}/runs/{run_id}/replay` من اللقطة المحفوظة فقط.
-6. **المطابقة الحتمية** مسار موازٍ منفصل عبر `/matching-contracts` و`/matching-runs`، ولا يُغذّي حكم الالتزام.
+6. **عقد المطابقة:** تعرض الواجهة `MatchingWorkspace` القوالب التوضيحية والعقد المخصص. تُنشأ المسودة عبر `POST /cases/{case_id}/matching-contracts`، وتُعدّل قبل الاعتماد عبر `PUT /cases/{case_id}/matching-contracts/{contract_id}/versions/{contract_version_id}`. يحتوي العقد على خرائط مستقلة لكل حقل في المصدرين الأيسر والأيمن، ومفاتيح المطابقة وحقول العرض. مواصفة التنفيذ هي `cee.match-contract/1.0`؛ تسميات الواجهة العربية لا تدخل في المواصفة.
+7. **اعتماد العقد:** `POST /cases/{case_id}/matching-contracts/{contract_id}/versions/{contract_version_id}/approve` يتحقق من المواصفة ويجمّد الإصدار ببصمة SHA-256. لا يُعدّل الإصدار المعتمد؛ يُنشأ إصدار مسودة جديد عبر `POST .../revisions`.
+8. **تشغيل المطابقة:** بعد الاعتماد تُختار مدخلات منفصلة لكل جانب ويُرسل `as_of` إلى `POST /cases/{case_id}/matching-contracts/{contract_id}/versions/{contract_version_id}/runs`. يعرض المحرك الحالات `matched` و`unmatched` و`ambiguous` و`incomplete` مع المقارنات ومحددات الأدلة وبصمات المدخلات والنتائج. استرجاع التشغيل عبر `GET /cases/{case_id}/matching-runs/{run_id}`. المطابقة مسار مستقل ولا تُغذّي حكم الالتزام، والقوالب الأكاديمية والمهنية توضيحية وليست معايير رسمية.
 
 ## أربعة أوامر تشغيل محلي
 
