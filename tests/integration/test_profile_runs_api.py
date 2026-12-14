@@ -313,6 +313,17 @@ class CommitmentProfileRunIntegrationTests(unittest.TestCase):
             if evidence_ref["review_decision_id"]:
                 self.assertIn(evidence_ref["review_decision_id"], report)
 
+        replayed = self.client.post(
+            f"/cases/{case_id}/runs/{created['run_id']}/replay"
+        )
+        self.assertEqual(replayed.status_code, 200, replayed.text)
+        replay = replayed.json()
+        self.assertTrue(replay["comparison"]["identical"], replay["comparison"])
+        self.assertEqual(
+            replay["replayed_output_sha256"],
+            created["result"]["output_sha256"],
+        )
+
         with self.session_factory() as session:
             manifest_row = session.execute(
                 select(RunManifestRow).where(
