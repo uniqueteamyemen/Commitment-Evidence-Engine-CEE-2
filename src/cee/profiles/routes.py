@@ -22,6 +22,11 @@ from .execution import (
     ProfileRunIntegrityError,
 )
 from .export import RunExportIntegrityError, build_export_bundle
+from .replay import (
+    ReplayIntegrityError,
+    ReplayVersionMismatchError,
+    replay_commitment_run,
+)
 from ..runtime.repository import (
     RunArtifactLineageError,
     RunCaseNotFoundError,
@@ -206,5 +211,28 @@ def build_profile_run_router(
             return build_export_bundle(manifest, result)
         except RunExportIntegrityError as exc:
             raise HTTPException(status_code=500, detail="stored run export failed integrity verification") from exc
+
+    @router.post("/cases/{case_id}/runs/{run_id}/replay")
+    def replay_profile_run(
+        case_id: str,
+        run_id: str,
+        context: Any = Depends(context_dependency),
+    ) -> dict[str, Any]:
+        try:
+            manifest, result = service.repository.get_run(
+                tenant_id=context.tenant_id,
+                case_id=case_id,
+                run_id=run_id,
+            )
+        except RunNotFoundError as exc:
+            raise HTTPException(status_code=404, detail="run not found") from exc
+        except RunStoredResultIntegrityError as exc:
+            raise HTTPException(status_code=500, detail="stored run failed manifest or result integrity verification") from exc
+        try:
+            return replay_commitment_run(manifest, result)
+        except ReplayVersionMismatchError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except ReplayIntegrityError as exc:
+            raise HTTPException(status_code=500, detail="stored run replay failed integrity verification") from exc
 
     return router

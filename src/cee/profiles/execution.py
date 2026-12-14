@@ -25,6 +25,7 @@ from ..schema import (
 )
 from .commitment import assess_commitment
 from .commitment_bindings import build_commitment_signals
+from .run_limitations import run_limitations
 from ..runtime.repository import (
     ProfileRunRepository,
     RunArtifactLineageError,
@@ -353,9 +354,11 @@ class CommitmentProfileRunService:
             result,
             limitations=tuple(dict.fromkeys((
                 *result.limitations,
-                "C0 approval_id and reviewer_id are supplied in the frozen commitment snapshot; CEE verifies its content hash and source-evidence lineage but does not independently authenticate the external approver in this runtime.",
-                "This run endpoint executes commitment.quantity_threshold/0.1 only. It does not execute the experimental research profile or the deferred PR #13 source-matching specification.",
-                "No EvidenceCoverageContract is supplied by this run endpoint; the judge retains its existing unknown/incomplete coverage behavior.",
+                *run_limitations(
+                    profile_id=profile.profile_id,
+                    profile_version=profile.version,
+                    coverage_supplied=False,
+                ),
             ))),
         ))
 
