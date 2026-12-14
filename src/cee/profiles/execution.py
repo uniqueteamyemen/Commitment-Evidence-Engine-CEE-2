@@ -374,7 +374,10 @@ class CommitmentProfileRunService:
                 )
 
         artifacts_by_input: dict[str, list[dict[str, Any]]] = {}
-        for link in input_artifact_links:
+        unique_input_links = {
+            (link.input_id, link.artifact_id): link for link in input_artifact_links
+        }
+        for link in unique_input_links.values():
             linked_at = parse_timestamp(link.linked_at, "input_artifact.linked_at")
             artifact = input_artifacts.get(link.artifact_id)
             if artifact is None:
