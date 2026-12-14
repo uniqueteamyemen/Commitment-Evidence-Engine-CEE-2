@@ -308,7 +308,11 @@ class CommitmentProfileRunIntegrationTests(unittest.TestCase):
             {item["input_id"] for item in generic_snapshots},
             {c0_input["input_id"], event_input["input_id"]},
         )
-        self.assertTrue(all(item["source_state"] == "acquired" for item in generic_snapshots))
+        for item in generic_snapshots:
+            self.assertTrue(item["source_observations"], item)
+            outcomes = {observation["outcome"] for observation in item["source_observations"]}
+            expected_state = next(iter(outcomes)) if len(outcomes) == 1 else "multiple_observations"
+            self.assertEqual(item["source_state"], expected_state, item)
         normalized_ref = next(
             item for item in created["manifest"]["evidence_refs"]
             if item["evidence_id"] == event_evidence["evidence_id"]
