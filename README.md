@@ -17,5 +17,6 @@
 | E — الأدلة والنسب والتطبيع | مدمجة |
 | matching — محرك عقود المطابقة الحتمية | مدمج |
 | profile-run — تنفيذ البروفايل المحفوظ (Phase F) | مدمج |
+| G5 — منشئ عقود المطابقة وتنفيذها | قيد المراجعة في [PR #4](https://github.com/uniqueteamyemen/Commitment-Evidence-Engine-CEE-2/pull/4) |
 
 خريطة الوحدات ومسار البيانات وأوامر التشغيل المحلي: [MAP.md](MAP.md).
