@@ -616,3 +616,43 @@ class CommitmentApprovalRow(Base):
     approved_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False)
     commitment_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False)
+
+
+class CoverageContractRow(Base):
+    """Server-bound evidence coverage contract bound to the authenticating actor."""
+
+    __tablename__ = "coverage_contracts"
+    __table_args__ = (
+        UniqueConstraint(
+            "tenant_id", "case_id", "coverage_contract_id",
+            name="uq_coverage_contracts_case_id",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "case_id"], ["cases.tenant_id", "cases.case_id"],
+            name="fk_coverage_contracts_tenant_case", ondelete="RESTRICT",
+        ),
+        Index(
+            "ix_coverage_contracts_commitment_version",
+            "tenant_id", "case_id", "commitment_version_id",
+        ),
+        _TABLE_OPTIONS,
+    )
+
+    coverage_contract_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    case_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    commitment_version_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    scope_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    interval_start: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False)
+    interval_end: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False)
+    source_ids: Mapped[object] = mapped_column(JSON, nullable=False)
+    expected_record_classes: Mapped[object] = mapped_column(JSON, nullable=False)
+    complete: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    completeness_assertion: Mapped[str] = mapped_column(Text, nullable=False)
+    source_owner_attestation_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    reviewer_approval_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    data_watermark: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+    recorded_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False)
+    review_state: Mapped[str] = mapped_column(String(24), nullable=False)
+    known_gaps: Mapped[object] = mapped_column(JSON, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False)

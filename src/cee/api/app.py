@@ -60,6 +60,9 @@ from ..storage import ArtifactStorage, LocalFilesystemArtifactStorage, build_sto
 from ..commitments.approval import CommitmentApprovalService
 from ..commitments.repository import CommitmentApprovalRepository
 from ..commitments.routes import build_commitment_router
+from ..coverage.repository import CoverageContractRepository
+from ..coverage.routes import build_coverage_router
+from ..coverage.service import CoverageService
 from ..profiles.execution import CommitmentProfileRunService
 from ..profiles.research_execution import ResearchProfileRunService
 from ..profiles.routes import build_profile_run_router
@@ -314,6 +317,11 @@ def create_app(
         repository=commitment_approval_repository,
         activity_repository=activity_repository,
     )
+    coverage_repository = CoverageContractRepository(session_factory)
+    coverage_service = CoverageService(
+        repository=coverage_repository,
+        activity_repository=activity_repository,
+    )
     profile_run_service = CommitmentProfileRunService(
         repository=profile_run_repository,
         evidence_service=evidence_service,
@@ -380,8 +388,10 @@ def create_app(
         profile_run_service,
         current_context,
         research_service=research_profile_run_service,
+        coverage_service=coverage_service,
     )
     commitment_router = build_commitment_router(commitment_approval_service, current_context)
+    coverage_router = build_coverage_router(coverage_service, current_context)
     activity_router = build_activity_router(activity_repository, current_context)
     metrics = MetricsRegistry()
 
@@ -443,6 +453,7 @@ def create_app(
     app.state.matching_service = matching_service
     app.state.activity_repository = activity_repository
     app.state.commitment_approval_service = commitment_approval_service
+    app.state.coverage_service = coverage_service
     app.state.metrics = metrics
     app.state.identity_service = identity_service
     app.include_router(extraction_router)
@@ -450,6 +461,7 @@ def create_app(
     app.include_router(profile_run_router)
     app.include_router(matching_router)
     app.include_router(commitment_router)
+    app.include_router(coverage_router)
     app.include_router(activity_router)
     if identity_service is not None:
         app.include_router(build_auth_router(identity_service, current_context))
