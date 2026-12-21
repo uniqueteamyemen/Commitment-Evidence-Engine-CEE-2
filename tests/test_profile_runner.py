@@ -42,14 +42,15 @@ class ProfileRunnerRegistryTests(unittest.TestCase):
 
         self.assertTrue(commitment["production_runner_available"])
         self.assertEqual(commitment["lifecycle"], ProfileLifecycle.IMPLEMENTED.value)
+        # An implemented profile is only runnable once a production handler is registered.
         self.assertFalse(research["production_runner_available"])
-        self.assertEqual(research["lifecycle"], ProfileLifecycle.EXPERIMENTAL.value)
+        self.assertEqual(research["lifecycle"], ProfileLifecycle.IMPLEMENTED.value)
         self.assertFalse(historical["production_runner_available"])
         self.assertEqual(historical["lifecycle"], ProfileLifecycle.REFERENCE_ONLY.value)
 
-    def test_experimental_profile_cannot_be_registered_or_executed(self):
+    def test_non_implemented_profile_cannot_be_registered_or_executed(self):
         registry = ProfileRunnerRegistry()
-        profile = get_profile("research.claim_source_review")
+        profile = get_profile("historical.juncture_attention")
         with self.assertRaises(ProfileRunnerUnavailableError):
             registry.register(
                 profile_id=profile.profile_id,
@@ -61,6 +62,35 @@ class ProfileRunnerRegistryTests(unittest.TestCase):
             )
         with self.assertRaises(ProfileRunnerUnavailableError):
             registry.resolve(profile_id=profile.profile_id, profile_version=profile.version)
+
+    def test_implemented_research_profile_can_be_registered_and_executed(self):
+        registry = ProfileRunnerRegistry()
+        profile = get_profile("research.claim_source_review")
+        seen = {}
+
+        def handler(**kwargs):
+            seen.update(kwargs)
+            return {"accepted": True}
+
+        registry.register(
+            profile_id=profile.profile_id,
+            profile_version=profile.version,
+            input_contract={"required": ["claim_evidence_id", "source_evidence_id"]},
+            execution_mode="short_sync",
+            coverage_policy="not_required",
+            handler=handler,
+        )
+        result = registry.execute(
+            profile_id=profile.profile_id,
+            profile_version=profile.version,
+            tenant_id="tenant-1",
+            case_id="case-1",
+            as_of="2026-12-21T00:00:00Z",
+            profile_input={"claim_evidence_id": "ev-claim", "source_evidence_id": "ev-source"},
+        )
+        self.assertEqual(result, {"accepted": True})
+        self.assertEqual(seen["profile_input"]["claim_evidence_id"], "ev-claim")
+        self.assertEqual(seen["profile_input"]["source_evidence_id"], "ev-source")
 
     def test_wrong_profile_version_is_rejected(self):
         registry = ProfileRunnerRegistry()

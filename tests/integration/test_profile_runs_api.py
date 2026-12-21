@@ -267,18 +267,8 @@ class CommitmentProfileRunIntegrationTests(unittest.TestCase):
         self.assertEqual(catalogue.status_code, 200, catalogue.text)
         catalogue_by_id = {item["profile_id"]: item for item in catalogue.json()["profiles"]}
         self.assertTrue(catalogue_by_id["commitment.quantity_threshold"]["production_runner_available"])
-        self.assertFalse(catalogue_by_id["research.claim_source_review"]["production_runner_available"])
+        self.assertTrue(catalogue_by_id["research.claim_source_review"]["production_runner_available"])
         self.assertFalse(catalogue_by_id["historical.juncture_attention"]["production_runner_available"])
-        experimental = self.client.post(
-            f"/cases/{case_id}/profile-runs",
-            json={
-                "profile_id": "research.claim_source_review",
-                "profile_version": "0.1",
-                "as_of": run_as_of.isoformat(),
-                "input": {},
-            },
-        )
-        self.assertEqual(experimental.status_code, 409, experimental.text)
 
         generic = self.client.post(
             f"/cases/{case_id}/profile-runs",
@@ -424,6 +414,147 @@ class CommitmentProfileRunIntegrationTests(unittest.TestCase):
             self.assertEqual(response.status_code, 404)
         finally:
             foreign_client.close()
+
+    def test_research_profile_runs_from_accepted_evidence_replays_and_exports(self):
+        from cee.profiles.export import verify_export_bundle
+
+        created_case = self.client.post("/cases", json={
+            "title": "Evidence-bound research lexical review",
+            "profile_id": "research.claim_source_review",
+            "profile_version": "0.1",
+        })
+        self.assertEqual(created_case.status_code, 201, created_case.text)
+        case_id = created_case.json()["case_id"]
+
+        claim_text = "Study reported 420 participants in the cohort."
+        source_text = (
+            "Study reported 420 participants in the cohort and included three hospitals."
+        )
+        claim_input = self.upload_json(case_id, "claim.json", {"claim": claim_text})
+        claim_extraction, claim_segments = self.extract(case_id, claim_input["input_id"])
+        claim_segment = next(
+            item for item in claim_segments
+            if item["kind"] == "json_value" and item["locator"]["json_path"] == '$["claim"]'
+        )
+        registered = self.client.post(f"/cases/{case_id}/evidence", json={
+            "input_id": claim_input["input_id"],
+            "extraction_id": claim_extraction["extraction_id"],
+            "segment_id": claim_segment["segment_id"],
+        })
+        self.assertEqual(registered.status_code, 201, registered.text)
+        claim_evidence_id = registered.json()["evidence_id"]
+
+        source_input = self.upload_json(case_id, "source.json", {"source": source_text})
+        source_extraction, source_segments = self.extract(case_id, source_input["input_id"])
+        source_segment = next(
+            item for item in source_segments
+            if item["kind"] == "json_value" and item["locator"]["json_path"] == '$["source"]'
+        )
+        source_evidence = self.register_and_accept(
+            case_id,
+            source_input["input_id"],
+            source_extraction,
+            source_segment,
+            "The source states the sentence used for lexical comparison.",
+        )
+
+        run_as_of = datetime.now(UTC) + timedelta(minutes=1)
+        request_body = {
+            "profile_id": "research.claim_source_review",
+            "profile_version": "0.1",
+            "as_of": run_as_of.isoformat(),
+            "input": {
+                "claim_evidence_id": claim_evidence_id,
+                "source_evidence_id": source_evidence["evidence_id"],
+            },
+        }
+        pending = self.client.post(f"/cases/{case_id}/profile-runs", json=request_body)
+        self.assertEqual(pending.status_code, 422, pending.text)
+
+        accepted_claim = self.client.post(
+            f"/cases/{case_id}/evidence/{claim_evidence_id}/review",
+            json={
+                "action": "accept",
+                "reason": "The captured claim text is the accepted research claim.",
+            },
+        )
+        self.assertEqual(accepted_claim.status_code, 201, accepted_claim.text)
+
+        with_client_text = {
+            **request_body,
+            "input": {
+                **request_body["input"],
+                "source_text": "Client supplied source text must never be trusted.",
+            },
+        }
+        rejected = self.client.post(
+            f"/cases/{case_id}/profile-runs", json=with_client_text
+        )
+        self.assertEqual(rejected.status_code, 422, rejected.text)
+
+        response = self.client.post(f"/cases/{case_id}/profile-runs", json=request_body)
+        self.assertEqual(response.status_code, 201, response.text)
+        created = response.json()
+        self.assertEqual(created["manifest"]["profile_id"], "research.claim_source_review")
+        self.assertEqual(created["manifest"]["ruleset_version"], "research-lexical/0.1")
+        self.assertEqual(len(created["manifest"]["evidence_refs"]), 2)
+        result_payload = created["result"]["result_payload"]
+        self.assertEqual(result_payload["claim_id"], claim_evidence_id)
+        self.assertEqual(result_payload["source_id"], source_evidence["evidence_id"])
+        self.assertEqual(result_payload["source_outcome"], "source_valid")
+        self.assertEqual(result_payload["lexical_coverage_permille"], 1000)
+        self.assertEqual(result_payload["match_status"], "lexically_aligned")
+        self.assertEqual(
+            result_payload["assessment_boundary"],
+            "lexical_alignment_only_not_entailment",
+        )
+        self.assertEqual(
+            set(created["result"]["evidence_ids"]),
+            {claim_evidence_id, source_evidence["evidence_id"]},
+        )
+
+        detail = self.client.get(f"/cases/{case_id}/runs/{created['run_id']}")
+        self.assertEqual(detail.status_code, 200, detail.text)
+        self.assertEqual(
+            detail.json()["output_sha256"],
+            created["result"]["output_sha256"],
+        )
+
+        exported = self.client.get(
+            f"/cases/{case_id}/runs/{created['run_id']}/export"
+        )
+        self.assertEqual(exported.status_code, 200, exported.text)
+        export_ok, export_errors = verify_export_bundle(exported.json())
+        self.assertTrue(export_ok, export_errors)
+
+        replayed = self.client.post(
+            f"/cases/{case_id}/runs/{created['run_id']}/replay"
+        )
+        self.assertEqual(replayed.status_code, 200, replayed.text)
+        self.assertTrue(replayed.json()["comparison"]["identical"], replayed.json())
+        self.assertEqual(
+            replayed.json()["replayed_output_sha256"],
+            created["result"]["output_sha256"],
+        )
+
+        with self.session_factory() as session:
+            manifest_row = session.execute(
+                select(RunManifestRow).where(
+                    RunManifestRow.tenant_id == self.tenant_id,
+                    RunManifestRow.case_id == case_id,
+                    RunManifestRow.run_id == created["run_id"],
+                )
+            ).scalar_one()
+            result_row = session.execute(
+                select(AssessmentResultRow).where(
+                    AssessmentResultRow.tenant_id == self.tenant_id,
+                    AssessmentResultRow.case_id == case_id,
+                    AssessmentResultRow.run_id == created["run_id"],
+                )
+            ).scalar_one()
+        self.assertEqual(manifest_row.profile_id, "research.claim_source_review")
+        self.assertEqual(result_row.profile_result_code, "lexically_aligned")
+        self.assertEqual(result_row.output_sha256, created["result"]["output_sha256"])
 
 
 class AuthenticatedCommitmentProfileRunIntegrationTests(CommitmentProfileRunIntegrationTests):

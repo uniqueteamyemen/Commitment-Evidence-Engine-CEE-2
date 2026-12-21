@@ -78,7 +78,7 @@ BUILTIN_PROFILES: tuple[ProfileDescriptor, ...] = (
         version="0.1",
         domain="research_evidence_review",
         name="Research Claim-to-Source Review",
-        lifecycle=ProfileLifecycle.EXPERIMENTAL,
+        lifecycle=ProfileLifecycle.IMPLEMENTED,
         purpose="Deterministic lexical and numeric-anchor comparison of a claim with an admitted source text; not semantic entailment.",
     ),
     ProfileDescriptor(

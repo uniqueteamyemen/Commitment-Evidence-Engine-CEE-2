@@ -58,6 +58,7 @@ from ..services.artifact_intake import (
 )
 from ..storage import ArtifactStorage, LocalFilesystemArtifactStorage, build_storage_from_env
 from ..profiles.execution import CommitmentProfileRunService
+from ..profiles.research_execution import ResearchProfileRunService
 from ..profiles.routes import build_profile_run_router
 from ..runtime.repository import ProfileRunRepository
 
@@ -309,6 +310,11 @@ def create_app(
         evidence_service=evidence_service,
         software_commit_sha=configured_software_commit,
     )
+    research_profile_run_service = ResearchProfileRunService(
+        repository=profile_run_repository,
+        evidence_service=evidence_service,
+        software_commit_sha=configured_software_commit,
+    )
 
     activity_repository = ActivityLogRepository(session_factory)
 
@@ -362,7 +368,11 @@ def create_app(
         software_commit_sha=os.environ.get("CEE_SOFTWARE_COMMIT_SHA"),
     )
     matching_router = build_matching_router(matching_service, current_context)
-    profile_run_router = build_profile_run_router(profile_run_service, current_context)
+    profile_run_router = build_profile_run_router(
+        profile_run_service,
+        current_context,
+        research_service=research_profile_run_service,
+    )
     activity_router = build_activity_router(activity_repository, current_context)
     metrics = MetricsRegistry()
 
@@ -418,6 +428,7 @@ def create_app(
     app.state.evidence_service = evidence_service
     app.state.profile_run_repository = profile_run_repository
     app.state.profile_run_service = profile_run_service
+    app.state.research_profile_run_service = research_profile_run_service
     app.state.software_commit_sha = configured_software_commit
     app.state.matching_repository = matching_repository
     app.state.matching_service = matching_service
