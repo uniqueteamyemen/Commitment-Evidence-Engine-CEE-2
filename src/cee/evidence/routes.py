@@ -25,6 +25,8 @@ from .service import (
 
 
 class EvidenceReviewRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     action: Literal["accept", "reject"]
     reason: str = Field(min_length=1, max_length=2000)
     decision_payload: dict[str, Any] = Field(default_factory=dict)

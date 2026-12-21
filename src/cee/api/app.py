@@ -12,9 +12,15 @@ from threading import Event, Thread
 from typing import Any, Callable
 from urllib.parse import quote
 
-from fastapi import Depends, FastAPI, File, Form, HTTPException, UploadFile
-from fastapi.responses import StreamingResponse
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, Field
+
+from ..activity.repository import ActivityLogRepository
+from ..activity.routes import build_activity_router
+from ..identity.routes import build_auth_router
+from ..identity.service import AuthService, VALID_ROLES
+from ..observability import MetricsRegistry, ObservabilityMiddleware
 
 from ..acquisition.repository import (
     SourcePersistenceConflict,
@@ -50,7 +56,7 @@ from ..services.artifact_intake import (
     PersistenceConflictError,
     UploadTooLargeError,
 )
-from ..storage import ArtifactStorage, LocalFilesystemArtifactStorage
+from ..storage import ArtifactStorage, LocalFilesystemArtifactStorage, build_storage_from_env
 from ..profiles.execution import CommitmentProfileRunService
 from ..profiles.routes import build_profile_run_router
 from ..runtime.repository import ProfileRunRepository
@@ -65,6 +71,7 @@ class RequestContext:
 
     tenant_id: str
     actor_id: str
+    role: str = "admin"
 
     def __post_init__(self) -> None:
         if not isinstance(self.tenant_id, str) or not self.tenant_id.strip():
@@ -75,6 +82,8 @@ class RequestContext:
             raise ValueError("actor_id must be a non-empty trusted identity")
         if len(self.actor_id) > 128:
             raise ValueError("actor_id exceeds the database limit")
+        if self.role not in VALID_ROLES:
+            raise ValueError("role must be one of: " + ", ".join(VALID_ROLES))
 
 
 class CaseCreateRequest(BaseModel):
@@ -229,7 +238,7 @@ def create_app(
     *,
     session_factory: Any,
     storage: ArtifactStorage,
-    context_provider: Callable[[], RequestContext],
+    context_provider: Callable[[], RequestContext] | None = None,
     max_upload_bytes: int = 25 * 1024 * 1024,
     software_commit_sha: str | None = None,
     source_adapter_registry: SourceAdapterRegistry | None = None,
@@ -238,10 +247,13 @@ def create_app(
     orphan_grace_period_seconds: float = 300.0,
     orphan_reconcile_interval_seconds: float = 60.0,
     shutdown_callback: Callable[[], None] | None = None,
+    identity_service: AuthService | None = None,
 ) -> FastAPI:
     """Compose the application services and expose the stable HTTP contract."""
     if orphan_reconcile_interval_seconds <= 0:
         raise ValueError("orphan_reconcile_interval_seconds must be positive")
+    if context_provider is None and identity_service is None:
+        raise ValueError("either context_provider or identity_service is required")
     repository = ArtifactRepository(session_factory)
     store = ArtifactStore(storage)
     service = ArtifactIntakeService(
@@ -298,15 +310,47 @@ def create_app(
         software_commit_sha=configured_software_commit,
     )
 
-    def current_context() -> RequestContext:
-        try:
-            context = context_provider()
-        except Exception as exc:
-            raise HTTPException(
-                status_code=401, detail="trusted request identity unavailable"
-            ) from exc
+    activity_repository = ActivityLogRepository(session_factory)
+
+    def _bearer_token(request: Request) -> str | None:
+        header = request.headers.get("authorization") or ""
+        parts = header.split(" ", 1)
+        if len(parts) != 2 or parts[0].lower() != "bearer":
+            return None
+        token = parts[1].strip()
+        return token or None
+
+    def current_context(request: Request) -> RequestContext:
+        if identity_service is not None:
+            token = _bearer_token(request)
+            if token is None:
+                raise HTTPException(status_code=401, detail="authentication required")
+            try:
+                principal = identity_service.authenticate(token)
+            except Exception as exc:
+                raise HTTPException(status_code=401, detail="authentication required") from exc
+            context = RequestContext(
+                tenant_id=principal.tenant_id,
+                actor_id=principal.user_id,
+                role=principal.role,
+            )
+        else:
+            assert context_provider is not None
+            try:
+                context = context_provider()
+            except Exception as exc:
+                raise HTTPException(
+                    status_code=401, detail="trusted request identity unavailable"
+                ) from exc
         if not isinstance(context, RequestContext):
             raise HTTPException(status_code=500, detail="invalid request context provider")
+        if (
+            context.role == "viewer"
+            and request.method not in {"GET", "HEAD", "OPTIONS"}
+            and request.url.path != "/auth/logout"
+        ):
+            raise HTTPException(status_code=403, detail="viewer role is read-only")
+        request.state.request_context = context
         return context
 
     extraction_router = build_extraction_router(extraction_service, current_context)
@@ -319,6 +363,8 @@ def create_app(
     )
     matching_router = build_matching_router(matching_service, current_context)
     profile_run_router = build_profile_run_router(profile_run_service, current_context)
+    activity_router = build_activity_router(activity_repository, current_context)
+    metrics = MetricsRegistry()
 
     reconcile_stop = Event()
     reconcile_thread: Thread | None = None
@@ -375,14 +421,32 @@ def create_app(
     app.state.software_commit_sha = configured_software_commit
     app.state.matching_repository = matching_repository
     app.state.matching_service = matching_service
+    app.state.activity_repository = activity_repository
+    app.state.metrics = metrics
+    app.state.identity_service = identity_service
     app.include_router(extraction_router)
     app.include_router(evidence_router)
     app.include_router(profile_run_router)
     app.include_router(matching_router)
+    app.include_router(activity_router)
+    if identity_service is not None:
+        app.include_router(build_auth_router(identity_service, current_context))
+    app.add_middleware(
+        ObservabilityMiddleware,
+        metrics=metrics,
+        activity_repository=activity_repository,
+    )
 
     @app.get("/health")
     def health() -> dict[str, str]:
         return {"status": "ok", "service": "cee-api"}
+
+    @app.get("/metrics")
+    def metrics_endpoint() -> Response:
+        return Response(
+            content=metrics.render(),
+            media_type="text/plain; version=0.0.4",
+        )
 
     @app.post("/cases", response_model=CaseResponse, status_code=201)
     def create_case(
@@ -1000,14 +1064,37 @@ def create_app_from_env() -> FastAPI:
     repository = ArtifactRepository(session_factory)
     repository.ensure_tenant(tenant_id, tenant_name)
 
-    storage_root = os.environ.get("CEE_ARTIFACT_ROOT", ".cee-data/artifacts")
     app = create_app(
         session_factory=session_factory,
-        storage=LocalFilesystemArtifactStorage(Path(storage_root)),
+        storage=build_storage_from_env(),
         context_provider=lambda: RequestContext(
             tenant_id=tenant_id,
             actor_id=actor_id,
         ),
+        orphan_grace_period_seconds=float(
+            os.environ.get("CEE_ORPHAN_GRACE_PERIOD_SECONDS", "300")
+        ),
+        shutdown_callback=engine.dispose,
+    )
+    return app
+
+
+def create_production_app_from_env() -> FastAPI:
+    """Build an API instance that authenticates opaque sessions against MySQL.
+
+    Unlike ``create_app_from_env`` this factory does not synthesize a trusted
+    development identity. Callers must present a Bearer session created via
+    ``POST /auth/login`` for an active membership.
+    """
+    database_url = os.environ.get("CEE_DATABASE_URL")
+    if not database_url:
+        raise RuntimeError("CEE_DATABASE_URL is required for the production API")
+    engine = build_engine(database_url)
+    session_factory = build_session_factory(engine)
+    app = create_app(
+        session_factory=session_factory,
+        storage=build_storage_from_env(),
+        identity_service=AuthService(session_factory),
         orphan_grace_period_seconds=float(
             os.environ.get("CEE_ORPHAN_GRACE_PERIOD_SECONDS", "300")
         ),

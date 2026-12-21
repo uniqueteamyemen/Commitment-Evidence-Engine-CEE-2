@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 
 from sqlalchemy import (
     BigInteger,
+    Boolean,
     CheckConstraint,
     DateTime,
     ForeignKey,
@@ -496,3 +497,91 @@ class MatchingRunRow(Base):
     result_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
     result_json: Mapped[dict] = mapped_column(JSON, nullable=False)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False)
+
+
+class UserRow(Base):
+    __tablename__ = "users"
+    __table_args__ = (
+        UniqueConstraint("username", name="uq_users_username"),
+        _TABLE_OPTIONS,
+    )
+
+    user_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    username: Mapped[str] = mapped_column(String(128), nullable=False)
+    display_name: Mapped[str] = mapped_column(String(200), nullable=False)
+    password_hash: Mapped[str] = mapped_column(String(512), nullable=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False)
+
+
+class MembershipRow(Base):
+    __tablename__ = "memberships"
+    __table_args__ = (
+        CheckConstraint(
+            "role IN ('owner', 'admin', 'member', 'viewer')",
+            name="ck_memberships_role",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id"], ["tenants.tenant_id"],
+            name="fk_memberships_tenant", ondelete="RESTRICT",
+        ),
+        ForeignKeyConstraint(
+            ["user_id"], ["users.user_id"],
+            name="fk_memberships_user", ondelete="RESTRICT",
+        ),
+        Index("ix_memberships_user", "user_id"),
+        _TABLE_OPTIONS,
+    )
+
+    user_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    role: Mapped[str] = mapped_column(String(24), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False)
+
+
+class AuthSessionRow(Base):
+    __tablename__ = "auth_sessions"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["tenant_id"], ["tenants.tenant_id"],
+            name="fk_auth_sessions_tenant", ondelete="RESTRICT",
+        ),
+        ForeignKeyConstraint(
+            ["user_id"], ["users.user_id"],
+            name="fk_auth_sessions_user", ondelete="RESTRICT",
+        ),
+        Index("ix_auth_sessions_tenant_user", "tenant_id", "user_id"),
+        _TABLE_OPTIONS,
+    )
+
+    token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    user_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    tenant_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False)
+    revoked_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+
+
+class ActivityEventRow(Base):
+    __tablename__ = "activity_events"
+    __table_args__ = (
+        Index("ix_activity_events_tenant_occurred", "tenant_id", "occurred_at"),
+        Index(
+            "ix_activity_events_tenant_case_occurred",
+            "tenant_id", "case_id", "occurred_at",
+        ),
+        _TABLE_OPTIONS,
+    )
+
+    activity_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    case_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    actor_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    occurred_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False)
+    operation: Mapped[str] = mapped_column(String(255), nullable=False)
+    target_type: Mapped[str] = mapped_column(String(64), nullable=False)
+    target_id: Mapped[str] = mapped_column(String(160), nullable=False)
+    reference: Mapped[str] = mapped_column(String(160), nullable=False)
+    method: Mapped[str | None] = mapped_column(String(12), nullable=True)
+    route: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    status_code: Mapped[int | None] = mapped_column(Integer, nullable=True)
