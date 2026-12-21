@@ -33,10 +33,9 @@ from .execution import (
     ProfileRunInputError,
     ProfileRunIntegrityError,
 )
-from .research import assess_research_claim_source
+from .research import RESEARCH_RULESET_VERSION, assess_research_claim_source
 from .run_limitations import research_run_limitations
 
-RESEARCH_RULESET_VERSION = "research-lexical/0.1"
 SOFTWARE_COMMIT_PATTERN = re.compile(r"[0-9a-f]{7,40}")
 
 

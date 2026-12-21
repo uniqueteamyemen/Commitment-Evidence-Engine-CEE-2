@@ -22,8 +22,7 @@ from ..schema import (
     validate_commitment,
 )
 from .commitment import assess_commitment
-from .research import assess_research_claim_source
-from .research_execution import RESEARCH_RULESET_VERSION
+from .research import RESEARCH_RULESET_VERSION, assess_research_claim_source
 from .run_limitations import research_run_limitations, run_limitations
 
 REPLAY_FORMAT = "cee.profile-run-replay/1.0"
