@@ -18,7 +18,7 @@ def run_limitations(
     coverage_supplied: bool,
 ) -> tuple[str, ...]:
     limitations = [
-        "C0 approval_id and reviewer_id are supplied in the frozen commitment snapshot; CEE verifies its content hash and source-evidence lineage but does not independently authenticate the external approver in this runtime.",
+        "C0 approval identity is server-bound: reviewer_id, approval_id, approved_at and the sealed content hash are verified against the authenticated, immutable commitment-approval record before execution.",
         f"This run endpoint executes {profile_id}/{profile_version} only. It does not execute the experimental research profile or the deferred PR #13 source-matching specification.",
     ]
     if not coverage_supplied:

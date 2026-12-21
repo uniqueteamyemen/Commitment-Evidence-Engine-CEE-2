@@ -9,6 +9,7 @@ import json
 from typing import Any, Sequence
 from uuid import uuid4
 
+from ..commitments.approval import CommitmentApprovalError, CommitmentApprovalService
 from ..evidence.service import EvidenceService
 from ..judge import RULESET_VERSION
 from ..platform import require_executable_profile, seal_assessment
@@ -88,10 +89,12 @@ class CommitmentProfileRunService:
         repository: ProfileRunRepository,
         evidence_service: EvidenceService,
         software_commit_sha: str | None,
+        commitment_approval_service: CommitmentApprovalService | None = None,
     ) -> None:
         self.repository = repository
         self.evidence_service = evidence_service
         self.software_commit_sha = software_commit_sha
+        self.commitment_approval_service = commitment_approval_service
 
     def execute(
         self,
@@ -109,6 +112,16 @@ class CommitmentProfileRunService:
             validate_commitment(commitment)
         except ValueError as exc:
             raise ProfileRunInputError(str(exc)) from exc
+
+        if self.commitment_approval_service is not None:
+            try:
+                self.commitment_approval_service.verify(
+                    tenant_id=tenant_id,
+                    case_id=case_id,
+                    commitment=commitment,
+                )
+            except CommitmentApprovalError as exc:
+                raise ProfileRunInputError(str(exc)) from exc
 
         cutoff = parse_timestamp(as_of, "run.as_of")
         import re
