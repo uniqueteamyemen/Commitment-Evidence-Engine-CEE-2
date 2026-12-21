@@ -64,7 +64,6 @@
 | `src/cee/persistence/models.py` | نماذج المستخدمين والعضويات والجلسات والنشاط |
 | `src/cee/api/app.py` | ربط الهوية والجلسات والأدوار وسجل النشاط والمراقبة ومصنع الإنتاج |
 | `src/cee/api/__init__.py` | تصدير مصنع التطبيق الإنتاجي |
-| `src/cee/evidence/routes.py` | رفض `reviewer_id` القادم من العميل عبر منع الحقول الإضافية في طلب المراجعة |
 | `pyproject.toml` | إضافة الحزمة الاختيارية `remote` لاعتماد `boto3` |
 | `src/cee/identity/service.py` | المصادقة بكلمة مرور PBKDF2 وجلسات Bearer مخزنة كهاش والعضويات والأدوار |
 | `src/cee/identity/routes.py` | مسارات `/auth/login` و`/auth/me` و`/auth/logout` |

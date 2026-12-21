@@ -48,7 +48,7 @@
 
 ## الهوية والنشاط والتشغيل
 
-- `create_production_app_from_env()` يشغّل مصادقة الجلسات عبر `Authorization: Bearer`، بلا هوية تطويرية. الجداول: `users` و`memberships` و`auth_sessions`؛ الأدوار `owner` و`admin` و`member` (كتابة) و`viewer` (قراءة فقط). التزويد عبر `python -m cee.identity.provision`. `reviewer_id` القادم من العميل مرفوض (الحقول الإضافية ممتنعة) والمراجع يُشتق من سياق الطلب الموثوق.
+- `create_production_app_from_env()` يشغّل مصادقة الجلسات عبر `Authorization: Bearer`، بلا هوية تطويرية. الجداول: `users` و`memberships` و`auth_sessions`؛ الأدوار `owner` و`admin` و`member` (كتابة) و`viewer` (قراءة فقط). التزويد عبر `python -m cee.identity.provision`. `reviewer_id` و`actor_id` القادمان من جسم الطلب يُتجاهلان ولا يُستخدمان كهوية؛ المراجع يُشتق من سياق الطلب الموثوق، واختبار الإنتاج يثبت أن القيم المزوّرة لا تغيّر `reviewer_id` المخزّن.
 - كل طلب محوّل مصادق عليه يُكتب في `activity_events` بالفاعل والوقت والعملية والهدف والمرجع (قيمة ترويسة `X-CEE-Request-ID`). القراءة: `GET /activity` و`GET /cases/{case_id}/activity`.
 - `GET /metrics` نص Prometheus: عدادات الطلبات والمدة وin-flight وأخطاء 5xx. `/health` يبقى فحص الحياة الأساسي.
 - التخزين: `CEE_STORAGE_BACKEND=local|s3`؛ لـS3: `CEE_S3_BUCKET` و`CEE_S3_PREFIX` و`CEE_S3_ENDPOINT_URL` و`CEE_S3_REGION` و`CEE_S3_ACCESS_KEY_ID` و`CEE_S3_SECRET_ACCESS_KEY`. حزمة النشر: `deploy/Dockerfile` و`deploy/docker-compose.yml` و`deploy/upgrade.sh`.

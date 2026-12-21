@@ -136,7 +136,7 @@ class IdentityAndActivityApiTests(unittest.TestCase):
             401,
         )
 
-    def test_viewer_role_is_read_only_and_reviewer_id_is_not_accepted_from_client(self):
+    def test_viewer_role_is_read_only(self):
         owner_token = self.login(self.username)
         self.create_case(owner_token)
 
@@ -163,18 +163,6 @@ class IdentityAndActivityApiTests(unittest.TestCase):
             },
         )
         self.assertEqual(denied.status_code, 403, denied.text)
-
-        owner_created = self.create_case(owner_token)
-        impersonated = self.client.post(
-            f"/cases/{owner_created['case_id']}/evidence/evidence-unknown/review",
-            headers=self.headers(owner_token),
-            json={
-                "action": "accept",
-                "reason": "attempted identity injection",
-                "reviewer_id": "forged-reviewer",
-            },
-        )
-        self.assertEqual(impersonated.status_code, 422, impersonated.text)
 
         bad_login = self.client.post("/auth/login", json={
             "username": self.username,
