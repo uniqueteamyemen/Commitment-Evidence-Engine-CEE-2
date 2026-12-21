@@ -585,3 +585,34 @@ class ActivityEventRow(Base):
     method: Mapped[str | None] = mapped_column(String(12), nullable=True)
     route: Mapped[str | None] = mapped_column(String(512), nullable=True)
     status_code: Mapped[int | None] = mapped_column(Integer, nullable=True)
+
+
+class CommitmentApprovalRow(Base):
+    """Server-bound approval identity for a sealed commitment (C0)."""
+
+    __tablename__ = "commitment_approvals"
+    __table_args__ = (
+        UniqueConstraint(
+            "tenant_id", "case_id", "commitment_id", "version_id",
+            name="uq_commitment_approvals_commitment_version",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "case_id"], ["cases.tenant_id", "cases.case_id"],
+            name="fk_commitment_approvals_tenant_case", ondelete="RESTRICT",
+        ),
+        Index(
+            "ix_commitment_approvals_case_created",
+            "tenant_id", "case_id", "created_at",
+        ),
+        _TABLE_OPTIONS,
+    )
+
+    approval_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    case_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    commitment_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    version_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    reviewer_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    approved_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False)
+    commitment_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False)

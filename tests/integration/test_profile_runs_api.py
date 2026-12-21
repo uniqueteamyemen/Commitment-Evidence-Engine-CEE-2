@@ -17,13 +17,6 @@ from cee.profiles.export import verify_export_bundle
 from cee.runtime.contracts import JobStage
 from cee.persistence.database import build_engine, build_session_factory
 from cee.persistence.models import RunManifestRow, AssessmentResultRow, TenantRow
-from cee.schema import (
-    CommitmentAuthenticity,
-    FrozenCommitment,
-    QuantityThreshold,
-    canonical_bytes,
-    seal_commitment,
-)
 from cee.identity import AuthService
 from cee.storage import LocalFilesystemArtifactStorage
 from sqlalchemy import select
@@ -217,41 +210,40 @@ class CommitmentProfileRunIntegrationTests(unittest.TestCase):
             420,
         )
 
-        c0_reviewed_at = datetime.fromisoformat(
-            c0_evidence["reviewed_at"].replace("Z", "+00:00")
+        c0_draft = {
+            "commitment_id": f"commitment-{uuid4().hex}",
+            "version_id": f"commitment-version-{uuid4().hex}",
+            "speaker_id": "authorized-speaker",
+            "obligor_id": "delivery-operator",
+            "statement_text": c0_statement,
+            "source_evidence_id": c0_evidence["evidence_id"],
+            "source_artifact_sha256": c0_evidence["provenance"]["source"]["artifact_sha256"],
+            "source_locator": c0_evidence["locator"],
+            "criterion": {
+                "target_quantity": 500,
+                "unit_code": "boxes",
+                "scope_id": "site-aden",
+                "interval_start": "2026-12-01T00:00:00+00:00",
+                "interval_end": "2027-01-01T00:00:00+00:00",
+            },
+            "due_at": (datetime.now(UTC) - timedelta(minutes=1)).isoformat(),
+            "authenticity": "verified",
+        }
+        approved = self.client.post(
+            f"/cases/{case_id}/commitment-approvals",
+            json={"commitment": c0_draft},
         )
-        c0 = FrozenCommitment(
-            commitment_id=f"commitment-{uuid4().hex}",
-            version_id=f"commitment-version-{uuid4().hex}",
-            speaker_id="authorized-speaker",
-            obligor_id="delivery-operator",
-            statement_text=c0_statement,
-            source_evidence_id=c0_evidence["evidence_id"],
-            source_artifact_sha256=c0_evidence["provenance"]["source"]["artifact_sha256"],
-            source_locator=c0_evidence["locator"],
-            criterion=QuantityThreshold(
-                target_quantity=500,
-                unit_code="boxes",
-                scope_id="site-aden",
-                interval_start=datetime(2026, 12, 1, tzinfo=UTC),
-                interval_end=datetime(2027, 1, 1, tzinfo=UTC),
-            ),
-            due_at=datetime.now(UTC) - timedelta(minutes=1),
-            reviewer_id="external-reviewer-17",
-            approval_id="external-approval-2026-12",
-            approved_at=c0_reviewed_at + timedelta(seconds=1),
-            recorded_at=c0_reviewed_at + timedelta(seconds=1),
-            approved=True,
-            authenticity=CommitmentAuthenticity.VERIFIED,
-        )
-        c0 = seal_commitment(c0)
+        self.assertEqual(approved.status_code, 201, approved.text)
+        self.assertEqual(approved.json()["approval"]["reviewer_id"], self.actor_id)
+        c0_payload = approved.json()["commitment"]
+        self.assertTrue(c0_payload.get("content_sha256"))
 
         run_as_of = datetime.now(UTC) + timedelta(seconds=5)
         response = self.client.post(
             f"/cases/{case_id}/runs",
             json={
                 "as_of": run_as_of.isoformat(),
-                "commitment": json.loads(canonical_bytes(c0.to_dict()).decode("utf-8")),
+                "commitment": c0_payload,
                 "normalization_ids": [normalization["normalization_id"]],
             },
         )
@@ -277,7 +269,7 @@ class CommitmentProfileRunIntegrationTests(unittest.TestCase):
                 "profile_version": "0.1",
                 "as_of": run_as_of.isoformat(),
                 "input": {
-                    "commitment": json.loads(canonical_bytes(c0.to_dict()).decode("utf-8")),
+                    "commitment": c0_payload,
                     "normalization_ids": [normalization["normalization_id"]],
                     "input_ids": [c0_input["input_id"], event_input["input_id"]],
                 },

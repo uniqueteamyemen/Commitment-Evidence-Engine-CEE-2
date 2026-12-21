@@ -57,6 +57,9 @@ from ..services.artifact_intake import (
     UploadTooLargeError,
 )
 from ..storage import ArtifactStorage, LocalFilesystemArtifactStorage, build_storage_from_env
+from ..commitments.approval import CommitmentApprovalService
+from ..commitments.repository import CommitmentApprovalRepository
+from ..commitments.routes import build_commitment_router
 from ..profiles.execution import CommitmentProfileRunService
 from ..profiles.research_execution import ResearchProfileRunService
 from ..profiles.routes import build_profile_run_router
@@ -305,18 +308,23 @@ def create_app(
         or os.environ.get("CEE_SOFTWARE_COMMIT_SHA")
         or os.environ.get("GITHUB_SHA")
     )
+    activity_repository = ActivityLogRepository(session_factory)
+    commitment_approval_repository = CommitmentApprovalRepository(session_factory)
+    commitment_approval_service = CommitmentApprovalService(
+        repository=commitment_approval_repository,
+        activity_repository=activity_repository,
+    )
     profile_run_service = CommitmentProfileRunService(
         repository=profile_run_repository,
         evidence_service=evidence_service,
         software_commit_sha=configured_software_commit,
+        commitment_approval_service=commitment_approval_service,
     )
     research_profile_run_service = ResearchProfileRunService(
         repository=profile_run_repository,
         evidence_service=evidence_service,
         software_commit_sha=configured_software_commit,
     )
-
-    activity_repository = ActivityLogRepository(session_factory)
 
     def _bearer_token(request: Request) -> str | None:
         header = request.headers.get("authorization") or ""
@@ -373,6 +381,7 @@ def create_app(
         current_context,
         research_service=research_profile_run_service,
     )
+    commitment_router = build_commitment_router(commitment_approval_service, current_context)
     activity_router = build_activity_router(activity_repository, current_context)
     metrics = MetricsRegistry()
 
@@ -433,12 +442,14 @@ def create_app(
     app.state.matching_repository = matching_repository
     app.state.matching_service = matching_service
     app.state.activity_repository = activity_repository
+    app.state.commitment_approval_service = commitment_approval_service
     app.state.metrics = metrics
     app.state.identity_service = identity_service
     app.include_router(extraction_router)
     app.include_router(evidence_router)
     app.include_router(profile_run_router)
     app.include_router(matching_router)
+    app.include_router(commitment_router)
     app.include_router(activity_router)
     if identity_service is not None:
         app.include_router(build_auth_router(identity_service, current_context))
