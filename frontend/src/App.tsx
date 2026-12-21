@@ -1,6 +1,15 @@
 import { FormEvent, useEffect, useState } from "react";
 import EvidenceWorkspace from "./EvidenceWorkspace";
 import MatchingWorkspace from "./MatchingWorkspace";
+import ProfileWorkspace from "./ProfileWorkspace";
+import { setAuthToken, setUnauthorizedHandler } from "./api";
+
+type AuthInfo = {
+  user_id: string;
+  username?: string;
+  tenant_id: string;
+  role: string;
+};
 
 type CaseItem = {
   case_id: string;
@@ -121,6 +130,13 @@ export default function App() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [authRequired, setAuthRequired] = useState(false);
+  const [authInfo, setAuthInfo] = useState<AuthInfo | null>(null);
+  const [loginTenantId, setLoginTenantId] = useState("");
+  const [loginUsername, setLoginUsername] = useState("");
+  const [loginPassword, setLoginPassword] = useState("");
+  const [loginBusy, setLoginBusy] = useState(false);
+  const [loginError, setLoginError] = useState("");
 
   async function refreshCases(preferredCaseId?: string) {
     const response = await fetch("/api/cases");
@@ -142,6 +158,16 @@ export default function App() {
       setSourceType((current) => loaded.includes(current) ? current : loaded[0]);
     }
   }
+
+  useEffect(() => {
+    setUnauthorizedHandler(() => {
+      setAuthToken(null);
+      setAuthInfo(null);
+      setAuthRequired(true);
+      setCases([]);
+    });
+    return () => setUnauthorizedHandler(null);
+  }, []);
 
   useEffect(() => {
     void refreshCases().catch((reason: unknown) => {
@@ -290,7 +316,126 @@ export default function App() {
     }
   }
 
+  async function handleLogin(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setLoginBusy(true);
+    setLoginError("");
+    try {
+      const response = await fetch("/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          username: loginUsername,
+          password: loginPassword,
+          tenant_id: loginTenantId,
+        }),
+      });
+      const session = await readResponse<{
+        session_token: string;
+        user_id: string;
+        username: string;
+        tenant_id: string;
+        role: string;
+      }>(response);
+      setAuthToken(session.session_token);
+      setAuthInfo({
+        user_id: session.user_id,
+        username: session.username,
+        tenant_id: session.tenant_id,
+        role: session.role,
+      });
+      setAuthRequired(false);
+      setLoginPassword("");
+      setError("");
+      await refreshCases();
+      await refreshSourceTypes();
+    } catch (reason) {
+      setLoginError(reason instanceof Error ? reason.message : "Could not sign in.");
+    } finally {
+      setLoginBusy(false);
+    }
+  }
+
+  async function handleLogout() {
+    try {
+      await fetch("/api/auth/logout", { method: "POST" });
+    } catch {
+      // The in-memory session is cleared even when the logout request fails.
+    }
+    setAuthToken(null);
+    setAuthInfo(null);
+    setAuthRequired(true);
+    setCases([]);
+    setSelectedCaseId("");
+    setUploadResults([]);
+    setUploadSummary(null);
+    setSourceResult(null);
+    setSourceObservations([]);
+    setSourceDetails(null);
+    setError("");
+    setNotice("");
+  }
+
   const activeCase = cases.find((item) => item.case_id === selectedCaseId);
+  const readOnly = authInfo?.role === "viewer";
+
+  if (authRequired) {
+    return (
+      <main className="mx-auto flex min-h-screen w-full max-w-md flex-col gap-6 px-5 py-16">
+        <header className="flex flex-col gap-2">
+          <p className="text-sm font-semibold uppercase tracking-[0.18em] text-indigo-700">
+            Commitment Evidence Engine
+          </p>
+          <h1 className="text-2xl font-semibold text-slate-950">تسجيل الدخول</h1>
+          <p className="text-sm leading-6 text-slate-600">
+            المصادقة عبر جلسة Bearer تُخزَّن في ذاكرة الصفحة فقط. أدخل بيانات الحساب ومساحة العمل.
+          </p>
+        </header>
+        <form onSubmit={handleLogin} className="flex flex-col gap-4 rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+          <label className="flex flex-col gap-1.5 text-sm font-medium text-slate-700">
+            معرّف مساحة العمل (Tenant)
+            <input
+              className="rounded-lg border border-slate-300 px-3 py-2.5 outline-none focus:border-indigo-500"
+              value={loginTenantId}
+              onChange={(event) => setLoginTenantId(event.target.value)}
+              autoComplete="organization"
+            />
+          </label>
+          <label className="flex flex-col gap-1.5 text-sm font-medium text-slate-700">
+            اسم المستخدم
+            <input
+              className="rounded-lg border border-slate-300 px-3 py-2.5 outline-none focus:border-indigo-500"
+              value={loginUsername}
+              onChange={(event) => setLoginUsername(event.target.value)}
+              autoComplete="username"
+            />
+          </label>
+          <label className="flex flex-col gap-1.5 text-sm font-medium text-slate-700">
+            كلمة المرور
+            <input
+              type="password"
+              className="rounded-lg border border-slate-300 px-3 py-2.5 outline-none focus:border-indigo-500"
+              value={loginPassword}
+              onChange={(event) => setLoginPassword(event.target.value)}
+              autoComplete="current-password"
+            />
+          </label>
+          {loginError && (
+            <div role="alert" className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">
+              {loginError}
+            </div>
+          )}
+          <button
+            type="submit"
+            disabled={loginBusy}
+            className="rounded-lg bg-indigo-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-indigo-600 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            {loginBusy ? "جارٍ التحقق…" : "تسجيل الدخول"}
+          </button>
+        </form>
+      </main>
+    );
+  }
 
   return (
     <main className="mx-auto flex min-h-screen w-full max-w-5xl flex-col gap-8 px-5 py-10 md:px-8">
@@ -305,6 +450,24 @@ export default function App() {
           Create a case, submit a source file, and retrieve the stored original.
           Tenant identity is provided by the server; it is not selected here.
         </p>
+        {authInfo && (
+          <div className="mt-2 flex flex-wrap items-center gap-3 text-sm text-slate-600">
+            <span>المستخدم: {authInfo.username ?? authInfo.user_id}</span>
+            <span>الدور: {authInfo.role}</span>
+            <button
+              type="button"
+              onClick={() => { void handleLogout(); }}
+              className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+            >
+              تسجيل الخروج
+            </button>
+          </div>
+        )}
+        {readOnly && (
+          <p className="mt-2 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+            دورك للقراءة فقط. الخادم يمنع طلبات الكتابة ويعرض رسالة الصلاحيات.
+          </p>
+        )}
       </header>
 
       {error && (
@@ -357,7 +520,7 @@ export default function App() {
             />
           </label>
           <button
-            disabled={busy}
+            disabled={busy || readOnly}
             className="mt-1 rounded-lg bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-50"
           >
             Create case
@@ -414,7 +577,7 @@ export default function App() {
             </div>
           )}
           <button
-            disabled={busy || !selectedCaseId || selectedFiles.length === 0}
+            disabled={busy || readOnly || !selectedCaseId || selectedFiles.length === 0}
             className="mt-auto rounded-lg bg-indigo-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-indigo-600 disabled:cursor-not-allowed disabled:opacity-50"
           >
             {busy ? "Working…" : selectedFiles.length === 1 ? "Upload 1 file" : `Upload ${selectedFiles.length} files`}
@@ -473,7 +636,7 @@ export default function App() {
             />
           </label>
           <button
-            disabled={busy || !selectedCaseId || !sourceUri.trim()}
+            disabled={busy || readOnly || !selectedCaseId || !sourceUri.trim()}
             className="self-start rounded-lg bg-indigo-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-indigo-600 disabled:cursor-not-allowed disabled:opacity-50"
           >
             {busy ? "Working…" : "Register source"}
@@ -598,6 +761,7 @@ export default function App() {
 
       <EvidenceWorkspace caseId={selectedCaseId} />
       <MatchingWorkspace caseId={selectedCaseId} />
+      <ProfileWorkspace caseId={selectedCaseId} readOnly={readOnly} />
 
       <footer className="text-xs leading-5 text-slate-500">
         Development interface for case intake, source acquisition, extraction, evidence inspection,
