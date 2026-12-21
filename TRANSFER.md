@@ -61,7 +61,31 @@
 | `src/cee/profiles/export.py` | إظهار حالة المدخلات وملاحظات المصادر والقطع وبصماتها في التقرير البشري |
 | `tests/test_profile_runner.py` | اختبارات سياسة إتاحة البروفايلات، الإصدار، التغطية الموثوقة، والعامل الدائم |
 | `tests/integration/test_profile_runs_api.py` | اختبار المسار العام وحظر التجريبي وإثبات لقطة المدخلات في التصدير |
- 
+| `src/cee/persistence/models.py` | نماذج المستخدمين والعضويات والجلسات والنشاط |
+| `src/cee/api/app.py` | ربط الهوية والجلسات والأدوار وسجل النشاط والمراقبة ومصنع الإنتاج |
+| `src/cee/api/__init__.py` | تصدير مصنع التطبيق الإنتاجي |
+| `pyproject.toml` | إضافة الحزمة الاختيارية `remote` لاعتماد `boto3` |
+| `src/cee/identity/service.py` | المصادقة بكلمة مرور PBKDF2 وجلسات Bearer مخزنة كهاش والعضويات والأدوار |
+| `src/cee/identity/routes.py` | مسارات `/auth/login` و`/auth/me` و`/auth/logout` |
+| `src/cee/identity/provision.py` | واجهة تشغيل لتزويد المستخدمين والعضويات والحالات |
+| `src/cee/activity/repository.py` | سجل نشاط موحد tenant-scoped |
+| `src/cee/activity/routes.py` | قراءة سجل النشاط على مستوى tenant والحالة |
+| `src/cee/observability/metrics.py` | عدادات Prometheus |
+| `src/cee/observability/middleware.py` | وسيط الطلب: المقاييس، `X-CEE-Request-ID`، كتابة النشاط |
+| `src/cee/storage/s3.py` | محول تخزين بعيد متوافق مع S3 |
+| `src/cee/storage/factory.py` | اختيار التخزين المحلي/البعيد من متغيرات البيئة |
+| `src/cee/backup/service.py` | نسخ احتياطي واستعادة tenant مع تحقق SHA-256 |
+| `src/cee/backup/__main__.py` | أمر `python -m cee.backup` |
+| `migrations/versions/0007_identity_activity.py` | ترحيل جداول الهوية والنشاط |
+| `deploy/Dockerfile` | صورة الحاوية للـAPI والعامل |
+| `deploy/docker-compose.yml` | نشر API والعامل وMySQL وتخزين القطع |
+| `deploy/upgrade.sh` | ترقية المخطط عبر Alembic |
+| `deploy/README.md` | تشغيل وتحديث وتشغيل الهوية والنسخ الاحتياطي |
+| `tests/test_storage_s3.py` | اختبارات وحدة لمحول S3 بمزود وهمي |
+| `tests/test_observability.py` | اختبارات عدادات Prometheus |
+| `tests/integration/test_identity_activity_api.py` | اختبارات MySQL للجلسات والأدوار وسجل النشاط والمقاييس |
+| `tests/integration/test_backup_restore.py` | اختبارات MySQL للنسخ الاحتياطي والاستعادة وكشف التلاعب |
+
 ## التحقق من التطابق
 
 - عند النقل، طابقت SHA-256 لكل الملفات الـ113 المنقولة مع نظائرها في المصدر.

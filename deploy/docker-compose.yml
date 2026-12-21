@@ -1,0 +1,65 @@
+services:
+  mysql:
+    image: mysql:8.4
+    environment:
+      MYSQL_DATABASE: cee
+      MYSQL_USER: cee
+      MYSQL_PASSWORD: cee
+      MYSQL_ROOT_PASSWORD: cee-root
+    volumes:
+      - mysql-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-ucee", "-pcee"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  api:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    environment:
+      CEE_DATABASE_URL: mysql+pymysql://cee:cee@mysql:3306/cee
+      CEE_SOFTWARE_COMMIT_SHA: ${CEE_SOFTWARE_COMMIT_SHA:-0000000}
+      CEE_STORAGE_BACKEND: ${CEE_STORAGE_BACKEND:-local}
+      CEE_ARTIFACT_ROOT: /data/artifacts
+      CEE_S3_BUCKET: ${CEE_S3_BUCKET:-}
+      CEE_S3_PREFIX: ${CEE_S3_PREFIX:-cee}
+      CEE_S3_ENDPOINT_URL: ${CEE_S3_ENDPOINT_URL:-}
+      CEE_S3_REGION: ${CEE_S3_REGION:-}
+      CEE_S3_ACCESS_KEY_ID: ${CEE_S3_ACCESS_KEY_ID:-}
+      CEE_S3_SECRET_ACCESS_KEY: ${CEE_S3_SECRET_ACCESS_KEY:-}
+    command: ["sh", "-c", "alembic upgrade head && uvicorn cee.api.app:create_production_app_from_env --factory --host 0.0.0.0 --port 8000"]
+    volumes:
+      - artifacts:/data/artifacts
+    ports:
+      - "8000:8000"
+    depends_on:
+      mysql:
+        condition: service_healthy
+
+  worker:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    environment:
+      CEE_DATABASE_URL: mysql+pymysql://cee:cee@mysql:3306/cee
+      CEE_ARTIFACT_ROOT: /data/artifacts
+      CEE_STORAGE_BACKEND: ${CEE_STORAGE_BACKEND:-local}
+      CEE_S3_BUCKET: ${CEE_S3_BUCKET:-}
+      CEE_S3_PREFIX: ${CEE_S3_PREFIX:-cee}
+      CEE_S3_ENDPOINT_URL: ${CEE_S3_ENDPOINT_URL:-}
+      CEE_S3_REGION: ${CEE_S3_REGION:-}
+      CEE_S3_ACCESS_KEY_ID: ${CEE_S3_ACCESS_KEY_ID:-}
+      CEE_S3_SECRET_ACCESS_KEY: ${CEE_S3_SECRET_ACCESS_KEY:-}
+      CEE_JOB_HANDLERS_MODULE: cee.acquisition.handlers:register_handlers
+    command: ["cee-worker"]
+    volumes:
+      - artifacts:/data/artifacts
+    depends_on:
+      mysql:
+        condition: service_healthy
+
+volumes:
+  mysql-data:
+  artifacts:

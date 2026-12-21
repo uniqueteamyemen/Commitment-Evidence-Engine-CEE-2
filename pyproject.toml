@@ -33,5 +33,8 @@ ocr = [
     "Pillow>=13,<14",
     "pytesseract>=0.3.13,<1",
 ]
+remote = [
+    "boto3>=1.34,<2",
+]
 [tool.setuptools.packages.find]
 where = ["src"]

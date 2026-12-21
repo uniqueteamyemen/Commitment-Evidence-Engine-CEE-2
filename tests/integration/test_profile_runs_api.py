@@ -24,6 +24,7 @@ from cee.schema import (
     canonical_bytes,
     seal_commitment,
 )
+from cee.identity import AuthService
 from cee.storage import LocalFilesystemArtifactStorage
 from sqlalchemy import select
 
@@ -423,6 +424,68 @@ class CommitmentProfileRunIntegrationTests(unittest.TestCase):
             self.assertEqual(response.status_code, 404)
         finally:
             foreign_client.close()
+
+
+class AuthenticatedCommitmentProfileRunIntegrationTests(CommitmentProfileRunIntegrationTests):
+    """The full case-to-export/replay flow through production session identity."""
+
+    def register_and_accept(self, case_id, input_id, extraction, segment, reason):
+        registered = self.client.post(f"/cases/{case_id}/evidence", json={
+            "input_id": input_id,
+            "extraction_id": extraction["extraction_id"],
+            "segment_id": segment["segment_id"],
+        })
+        self.assertEqual(registered.status_code, 201, registered.text)
+        evidence_id = registered.json()["evidence_id"]
+        reviewed = self.client.post(
+            f"/cases/{case_id}/evidence/{evidence_id}/review",
+            json={
+                "action": "accept",
+                "reason": reason,
+                "reviewer_id": "forged-reviewer",
+                "actor_id": "forged-actor",
+            },
+        )
+        self.assertEqual(reviewed.status_code, 201, reviewed.text)
+        current = self.client.get(f"/cases/{case_id}/evidence/{evidence_id}")
+        self.assertEqual(current.status_code, 200, current.text)
+        self.assertEqual(current.json()["review_state"], "accepted")
+        self.assertEqual(current.json()["reviewer_id"], self.actor_id)
+        return current.json()
+
+    def setUp(self):
+        self.tenant_id = f"tenant-{uuid4().hex}"
+        self.auth = AuthService(self.session_factory)
+        self.auth.ensure_tenant(self.tenant_id, "Authenticated profile run tenant")
+        self.username = f"profile-owner-{uuid4().hex[:10]}"
+        user = self.auth.create_user(
+            username=self.username,
+            password="correct-horse-battery-2026",
+            display_name="Profile run owner",
+        )
+        self.actor_id = user["user_id"]
+        self.auth.grant_membership(
+            user_id=self.actor_id,
+            tenant_id=self.tenant_id,
+            role="owner",
+        )
+        self.temp_root = tempfile.TemporaryDirectory(prefix="cee-auth-profile-run-")
+        self.storage = LocalFilesystemArtifactStorage(self.temp_root.name)
+        self.app = create_app(
+            session_factory=self.session_factory,
+            storage=self.storage,
+            identity_service=self.auth,
+            software_commit_sha="0123456789abcdef0123456789abcdef01234567",
+        )
+        session = self.auth.create_session(
+            username=self.username,
+            password="correct-horse-battery-2026",
+            tenant_id=self.tenant_id,
+        )
+        self.client = TestClient(
+            self.app,
+            headers={"Authorization": f"Bearer {session['session_token']}"},
+        )
 
 
 if __name__ == "__main__":
