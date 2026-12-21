@@ -238,6 +238,25 @@ class CommitmentProfileRunIntegrationTests(unittest.TestCase):
         c0_payload = approved.json()["commitment"]
         self.assertTrue(c0_payload.get("content_sha256"))
 
+        coverage = self.client.post(
+            f"/cases/{case_id}/coverage-contracts",
+            json={
+                "commitment_version_id": c0_payload["version_id"],
+                "scope_id": "site-aden",
+                "interval_start": "2026-12-01T00:00:00+00:00",
+                "interval_end": "2027-01-01T00:00:00+00:00",
+                "source_ids": [c0_evidence["evidence_id"], event_evidence["evidence_id"]],
+                "expected_record_classes": ["execution_progressed"],
+                "complete": False,
+                "completeness_assertion": "Coverage declared over the committed interval.",
+                "known_gaps": [],
+            },
+        )
+        self.assertEqual(coverage.status_code, 201, coverage.text)
+        coverage_contract = coverage.json()["coverage_contract"]
+        coverage_contract_id = coverage_contract["coverage_contract_id"]
+        self.assertEqual(coverage_contract["reviewer_approval_id"], self.actor_id)
+
         run_as_of = datetime.now(UTC) + timedelta(seconds=5)
         response = self.client.post(
             f"/cases/{case_id}/runs",
@@ -272,12 +291,17 @@ class CommitmentProfileRunIntegrationTests(unittest.TestCase):
                     "commitment": c0_payload,
                     "normalization_ids": [normalization["normalization_id"]],
                     "input_ids": [c0_input["input_id"], event_input["input_id"]],
+                    "coverage_contract_id": coverage_contract_id,
                 },
             },
         )
         self.assertEqual(generic.status_code, 201, generic.text)
         generic_run = generic.json()
         self.assertEqual(generic_run["manifest"]["profile_id"], "commitment.quantity_threshold")
+        generic_coverage = generic_run["result"]["result_payload"]["coverage"]
+        self.assertEqual(generic_coverage["contract_id"], coverage_contract_id)
+        self.assertEqual(generic_coverage["state"], "incomplete")
+        self.assertIn("COVERAGE_WATERMARK_INCOMPLETE", generic_coverage["limits"])
         self.assertEqual(
             {item["input_id"] for item in generic_run["manifest"]["inputs"]},
             {c0_input["input_id"], event_input["input_id"]},

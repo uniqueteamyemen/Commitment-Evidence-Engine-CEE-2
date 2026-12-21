@@ -37,6 +37,8 @@ from .runner import (
     ProfileRunnerUnavailableError,
     ProfileRunnerVersionError,
 )
+from ..coverage.errors import CoverageContractNotFoundError
+from ..coverage.service import CoverageContractError
 from ..platform import get_profile
 from ..runtime.repository import (
     RunArtifactLineageError,
@@ -130,6 +132,7 @@ def build_profile_run_router(
     service: CommitmentProfileRunService,
     context_dependency: Callable[[], Any],
     research_service: ResearchProfileRunService | None = None,
+    coverage_service: Any | None = None,
 ) -> APIRouter:
     router = APIRouter()
     registry = ProfileRunnerRegistry()
@@ -142,7 +145,7 @@ def build_profile_run_router(
         profile_input: dict[str, Any],
         coverage_contract: Any = None,
     ) -> dict[str, Any]:
-        allowed = {"commitment", "normalization_ids", "input_ids"}
+        allowed = {"commitment", "normalization_ids", "input_ids", "coverage_contract_id"}
         extra = set(profile_input) - allowed
         if extra:
             raise ProfileRunnerInputContractError(
@@ -162,6 +165,29 @@ def build_profile_run_router(
         if not isinstance(input_ids, list):
             raise ProfileRunnerInputContractError("input_ids must be a list")
         commitment = parse_frozen_commitment(profile_input["commitment"])
+
+        coverage = None
+        coverage_contract_id = profile_input.get("coverage_contract_id")
+        if coverage_contract_id is not None:
+            if coverage_service is None:
+                raise ProfileRunnerUnavailableError(
+                    "coverage service is not configured for this deployment"
+                )
+            if not isinstance(coverage_contract_id, str) or not coverage_contract_id.strip():
+                raise ProfileRunnerInputContractError(
+                    "coverage_contract_id must be a non-empty string"
+                )
+            try:
+                coverage = coverage_service.resolve(
+                    tenant_id=tenant_id,
+                    case_id=case_id,
+                    coverage_contract_id=coverage_contract_id,
+                )
+            except CoverageContractNotFoundError as exc:
+                raise ProfileRunnerInputContractError(str(exc)) from exc
+            except CoverageContractError as exc:
+                raise ProfileRunnerInputContractError(str(exc)) from exc
+
         return service.execute(
             tenant_id=tenant_id,
             case_id=case_id,
@@ -169,6 +195,7 @@ def build_profile_run_router(
             normalization_ids=normalization_ids,
             input_ids=input_ids,
             as_of=as_of,
+            coverage=coverage,
         )
 
     registry.register(
@@ -176,9 +203,9 @@ def build_profile_run_router(
         profile_version=get_profile(service.PROFILE_ID).version,
         input_contract={
             "required": ["commitment"],
-            "optional": ["normalization_ids", "input_ids"],
+            "optional": ["normalization_ids", "input_ids", "coverage_contract_id"],
             "maximum_items": 500,
-            "description": "Frozen commitment plus selected normalization and input IDs.",
+            "description": "Frozen commitment plus selected normalization, input, and coverage-contract IDs.",
         },
         execution_mode="short_sync",
         coverage_policy="not_required",

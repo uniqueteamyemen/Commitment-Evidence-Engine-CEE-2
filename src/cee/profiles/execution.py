@@ -15,6 +15,7 @@ from ..judge import RULESET_VERSION
 from ..platform import require_executable_profile, seal_assessment
 from ..runtime.contracts import RunEvidenceRef, RunInputRef, RunManifest
 from ..schema import (
+    EvidenceCoverageContract,
     EvidenceRecord,
     FrozenCommitment,
     ReviewState,
@@ -105,6 +106,7 @@ class CommitmentProfileRunService:
         normalization_ids: Sequence[str],
         as_of: datetime | str,
         input_ids: Sequence[str] = (),
+        coverage: EvidenceCoverageContract | None = None,
     ) -> dict[str, Any]:
         if not isinstance(commitment, FrozenCommitment):
             raise ProfileRunInputError("a hash-sealed FrozenCommitment is required")
@@ -491,7 +493,7 @@ class CommitmentProfileRunService:
             commitment=commitment,
             evidence=tuple(domain_evidence.values()),
             signals=signals,
-            coverage=None,
+            coverage=coverage,
             as_of=cutoff,
             ruleset_version=RULESET_VERSION,
         )
