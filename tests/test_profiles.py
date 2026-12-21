@@ -32,7 +32,7 @@ class ProfileRegistryTests(unittest.TestCase):
     def test_profiles_share_one_registry_but_keep_distinct_lifecycles(self):
         profiles = {item["profile_id"]: item for item in list_profiles()}
         self.assertEqual(profiles["commitment.quantity_threshold"]["lifecycle"], "implemented")
-        self.assertEqual(profiles["research.claim_source_review"]["lifecycle"], "experimental")
+        self.assertEqual(profiles["research.claim_source_review"]["lifecycle"], "implemented")
         self.assertEqual(profiles["historical.juncture_attention"]["lifecycle"], "reference_only")
 
     def test_historical_case_study_is_not_executable_product_code(self):

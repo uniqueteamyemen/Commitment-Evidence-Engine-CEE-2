@@ -23,6 +23,8 @@ from ..platform import (
 from ..schema import canonical_bytes, sha256_hex
 
 
+RESEARCH_RULESET_VERSION = "research-lexical/0.1"
+
 DEFAULT_STOP_WORDS = frozenset({
     "the", "and", "for", "during", "with", "from", "that", "this", "was", "were",
     "his", "her", "their", "على", "في", "من", "إلى", "عن", "الذي", "التي",

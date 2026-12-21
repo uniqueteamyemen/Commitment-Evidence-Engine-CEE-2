@@ -46,11 +46,14 @@ class LocalFilesystemArtifactStorage:
             os.replace(temporary_path, destination)
 
             # Persist the directory entry as well as the file contents.
-            directory_fd = os.open(destination.parent, os.O_RDONLY)
-            try:
-                os.fsync(directory_fd)
-            finally:
-                os.close(directory_fd)
+            # Windows does not support opening a directory with os.open; the
+            # atomic os.replace above still publishes the complete file there.
+            if os.name != "nt":
+                directory_fd = os.open(destination.parent, os.O_RDONLY)
+                try:
+                    os.fsync(directory_fd)
+                finally:
+                    os.close(directory_fd)
         except BaseException:
             try:
                 temporary_path.unlink(missing_ok=True)

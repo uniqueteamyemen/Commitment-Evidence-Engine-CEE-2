@@ -25,8 +25,9 @@ from .export import RunExportIntegrityError, build_export_bundle
 from .replay import (
     ReplayIntegrityError,
     ReplayVersionMismatchError,
-    replay_commitment_run,
+    replay_stored_run,
 )
+from .research_execution import ResearchProfileRunService
 from .runner import (
     ProfileRunnerCoverageError,
     ProfileRunnerInputContractError,
@@ -128,6 +129,7 @@ def _run_pair_payload(manifest: Any, result: Any) -> dict[str, Any]:
 def build_profile_run_router(
     service: CommitmentProfileRunService,
     context_dependency: Callable[[], Any],
+    research_service: ResearchProfileRunService | None = None,
 ) -> APIRouter:
     router = APIRouter()
     registry = ProfileRunnerRegistry()
@@ -182,6 +184,56 @@ def build_profile_run_router(
         coverage_policy="not_required",
         handler=commitment_handler,
     )
+
+    if research_service is not None:
+        def research_handler(
+            *,
+            tenant_id: str,
+            case_id: str,
+            as_of: datetime,
+            profile_input: dict[str, Any],
+            coverage_contract: Any = None,
+        ) -> dict[str, Any]:
+            allowed = {"claim_evidence_id", "source_evidence_id"}
+            extra = set(profile_input) - allowed
+            if extra:
+                raise ProfileRunnerInputContractError(
+                    "research profile input contains unsupported fields: "
+                    + ", ".join(sorted(extra))
+                )
+            claim_id = profile_input.get("claim_evidence_id")
+            source_id = profile_input.get("source_evidence_id")
+            if (
+                not isinstance(claim_id, str) or not claim_id.strip()
+                or not isinstance(source_id, str) or not source_id.strip()
+            ):
+                raise ProfileRunnerInputContractError(
+                    "research profile input requires claim_evidence_id and source_evidence_id"
+                )
+            if coverage_contract is not None:
+                raise ProfileRunnerCoverageError(
+                    "research lexical runner does not accept an externally supplied coverage object"
+                )
+            return research_service.execute(
+                tenant_id=tenant_id,
+                case_id=case_id,
+                claim_evidence_id=claim_id,
+                source_evidence_id=source_id,
+                as_of=as_of,
+            )
+
+        registry.register(
+            profile_id=research_service.PROFILE_ID,
+            profile_version=get_profile(research_service.PROFILE_ID).version,
+            input_contract={
+                "required": ["claim_evidence_id", "source_evidence_id"],
+                "optional": [],
+                "description": "Two accepted evidence IDs; text is reloaded from verified extraction lineage on the server.",
+            },
+            execution_mode="short_sync",
+            coverage_policy="not_required",
+            handler=research_handler,
+        )
 
     def execute_registered(
         *,
@@ -354,7 +406,7 @@ def build_profile_run_router(
         except RunStoredResultIntegrityError as exc:
             raise HTTPException(status_code=500, detail="stored run failed manifest or result integrity verification") from exc
         try:
-            return replay_commitment_run(manifest, result)
+            return replay_stored_run(manifest, result)
         except ReplayVersionMismatchError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         except ReplayIntegrityError as exc:

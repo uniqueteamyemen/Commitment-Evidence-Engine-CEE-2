@@ -6,7 +6,12 @@ from dataclasses import replace
 from typing import Any
 
 from ..judge import RULESET_VERSION
-from ..platform import ProfileLifecycle, get_profile, seal_assessment
+from ..platform import (
+    ProfileLifecycle,
+    SourceObservation,
+    get_profile,
+    seal_assessment,
+)
 from ..schema import (
     EvidenceCoverageContract,
     EvidenceRecord,
@@ -17,10 +22,12 @@ from ..schema import (
     validate_commitment,
 )
 from .commitment import assess_commitment
-from .run_limitations import run_limitations
+from .research import RESEARCH_RULESET_VERSION, assess_research_claim_source
+from .run_limitations import research_run_limitations, run_limitations
 
 REPLAY_FORMAT = "cee.profile-run-replay/1.0"
 SUPPORTED_PROFILE_ID = "commitment.quantity_threshold"
+RESEARCH_PROFILE_ID = "research.claim_source_review"
 
 
 class ReplayIntegrityError(RuntimeError):
@@ -224,3 +231,128 @@ def replay_commitment_run(manifest_row: Any, result_row: Any) -> dict[str, Any]:
         "replayed_result": replayed,
         "input_source": "stored manifest/profile_input only; no new repository state and no source refetch",
     }
+
+
+def replay_research_run(manifest_row: Any, result_row: Any) -> dict[str, Any]:
+    """Re-evaluate the stored research snapshot without reading new evidence."""
+    stored = manifest_row.payload_json
+    if not isinstance(stored, dict):
+        raise ReplayIntegrityError("stored run payload is not a JSON object")
+    manifest = stored.get("manifest")
+    profile_input = stored.get("profile_input")
+    if not isinstance(manifest, dict) or not isinstance(profile_input, dict):
+        raise ReplayIntegrityError("stored run payload is missing its manifest or profile input")
+    output = result_row.output_json
+    if not isinstance(output, dict):
+        raise ReplayIntegrityError("stored assessment result is not a JSON object")
+    manifest_sha256 = manifest.get("manifest_sha256")
+    if (
+        manifest_sha256 != manifest_row.manifest_sha256
+        or sha256_hex(_manifest_body(manifest)) != manifest_sha256
+    ):
+        raise ReplayIntegrityError("stored manifest digest does not match")
+    if manifest.get("profile_input_sha256") != sha256_hex(profile_input):
+        raise ReplayIntegrityError("stored profile input digest does not match")
+    if (
+        output.get("output_sha256") != result_row.output_sha256
+        or sha256_hex(_result_body(output)) != result_row.output_sha256
+    ):
+        raise ReplayIntegrityError("stored result digest does not match")
+
+    profile_id = manifest.get("profile_id")
+    profile_version = manifest.get("profile_version")
+    ruleset_version = manifest.get("ruleset_version")
+    if profile_id != RESEARCH_PROFILE_ID:
+        raise ReplayVersionMismatchError(f"replay has no research evaluator for profile {profile_id!r}")
+    profile = get_profile(profile_id)
+    if profile.lifecycle is not ProfileLifecycle.IMPLEMENTED:
+        raise ReplayVersionMismatchError(
+            f"profile {profile_id!r} is {profile.lifecycle.value}; replay requires an implemented profile"
+        )
+    if profile.version != profile_version:
+        raise ReplayVersionMismatchError(
+            f"recorded profile version {profile_version!r} is not the implemented version {profile.version!r}"
+        )
+    if ruleset_version != RESEARCH_RULESET_VERSION:
+        raise ReplayVersionMismatchError(
+            f"recorded ruleset version {ruleset_version!r} is not implemented; current code is {RESEARCH_RULESET_VERSION!r}"
+        )
+    if output.get("profile_id") != profile_id or output.get("profile_version") != profile_version:
+        raise ReplayIntegrityError("stored result profile does not match the manifest")
+
+    assessment_id = output.get("assessment_id")
+    claim_id = profile_input.get("claim_evidence_id")
+    claim_text = profile_input.get("claim_text")
+    source_text = profile_input.get("source_text")
+    source_payload = profile_input.get("source_observation")
+    as_of = profile_input.get("as_of")
+    evidence_ids = output.get("evidence_ids")
+    if not isinstance(assessment_id, str) or not assessment_id.strip():
+        raise ReplayIntegrityError("stored result is missing its assessment_id")
+    if not isinstance(claim_id, str) or not isinstance(claim_text, str) or not isinstance(source_text, str):
+        raise ReplayIntegrityError("stored research evidence text is missing")
+    if not isinstance(source_payload, dict) or not isinstance(as_of, str):
+        raise ReplayIntegrityError("stored research source observation is missing")
+    if not isinstance(evidence_ids, list) or not all(isinstance(item, str) for item in evidence_ids):
+        raise ReplayIntegrityError("stored research evidence_ids are invalid")
+    try:
+        source = SourceObservation(**source_payload)
+    except (TypeError, ValueError) as exc:
+        raise ReplayIntegrityError("stored research source observation is invalid") from exc
+
+    replayed_envelope = assess_research_claim_source(
+        assessment_id=assessment_id,
+        claim_id=claim_id,
+        claim_text=claim_text,
+        source=source,
+        source_text=source_text,
+        as_of=as_of,
+        evidence_ids=tuple(evidence_ids),
+    )
+    replayed_envelope = seal_assessment(replace(
+        replayed_envelope,
+        limitations=tuple(dict.fromkeys((
+            *replayed_envelope.limitations,
+            *research_run_limitations(),
+        ))),
+    ))
+    replayed = replayed_envelope.to_dict()
+    differences = _diff(output, replayed)
+    identical = not differences
+    reason = (
+        "the stored snapshot reproduced the recorded result exactly"
+        if identical
+        else "re-evaluating the stored research snapshot with the recorded profile and ruleset versions produced a different result"
+    )
+    return {
+        "format": REPLAY_FORMAT,
+        "run_id": manifest.get("run_id"),
+        "case_id": manifest.get("case_id"),
+        "profile_id": profile_id,
+        "profile_version": profile_version,
+        "ruleset_version": ruleset_version,
+        "manifest_sha256": manifest_sha256,
+        "profile_input_sha256": manifest.get("profile_input_sha256"),
+        "original_output_sha256": output.get("output_sha256"),
+        "replayed_output_sha256": replayed.get("output_sha256"),
+        "comparison": {
+            "identical": identical,
+            "differences": differences,
+            "reason": reason,
+        },
+        "replayed_result": replayed,
+        "input_source": "stored manifest/profile_input only; no new repository state and no source refetch",
+    }
+
+
+def replay_stored_run(manifest_row: Any, result_row: Any) -> dict[str, Any]:
+    """Dispatch replay by the profile recorded in the stored manifest."""
+    stored = manifest_row.payload_json
+    if not isinstance(stored, dict) or not isinstance(stored.get("manifest"), dict):
+        raise ReplayIntegrityError("stored run payload is missing its manifest")
+    profile_id = stored["manifest"].get("profile_id")
+    if profile_id == SUPPORTED_PROFILE_ID:
+        return replay_commitment_run(manifest_row, result_row)
+    if profile_id == RESEARCH_PROFILE_ID:
+        return replay_research_run(manifest_row, result_row)
+    raise ReplayVersionMismatchError(f"replay has no evaluator for profile {profile_id!r}")

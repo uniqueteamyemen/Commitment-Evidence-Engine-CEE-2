@@ -3,6 +3,14 @@
 from __future__ import annotations
 
 
+def research_run_limitations() -> tuple[str, ...]:
+    return (
+        "Claim and source texts were read from accepted, source-verified evidence records at run time and frozen in the input snapshot; the client did not supply source_text.",
+        "The source_outcome reflects the verified accepted evidence segment, not completeness of the entire underlying external source.",
+        "Lexical token coverage is not semantic entailment, factual accuracy, source authority, or calibrated confidence.",
+    )
+
+
 def run_limitations(
     *,
     profile_id: str,
