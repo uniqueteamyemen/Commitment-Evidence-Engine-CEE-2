@@ -132,9 +132,61 @@ def _decode_text(data: bytes) -> tuple[str, str, bool]:
         raise UnreadableDocumentError("Text encoding could not be identified.") from exc
 
 
+def _hyperlink_citation_segments(page, page_index: int) -> list[dict]:
+    """Pair each URI link annotation with the words it covers, preserving the citation-to-source link."""
+    try:
+        links = page.hyperlinks or []
+    except Exception:
+        links = []
+    if not links:
+        return []
+    try:
+        words = page.extract_words() or []
+    except Exception:
+        words = []
+
+    segments: list[dict] = []
+    for link in links:
+        uri = link.get("uri")
+        if not isinstance(uri, str) or not uri.strip():
+            continue
+        x0 = link.get("x0")
+        x1 = link.get("x1")
+        top = link.get("top")
+        bottom = link.get("bottom")
+        selected: list[str] = []
+        for word in words:
+            wx0, wx1 = word.get("x0"), word.get("x1")
+            wtop, wbot = word.get("top"), word.get("bottom")
+            if None in (wx0, wx1, wtop, wbot, x0, x1, top, bottom):
+                continue
+            if (
+                wx0 >= x0 - 2
+                and wx1 <= x1 + 2
+                and wtop >= top - 2
+                and wbot <= bottom + 2
+            ):
+                selected.append(word["text"])
+        text = " ".join(selected).strip()
+        if not text:
+            continue
+        segments.append({
+            "kind": "pdf_citation_link",
+            "value": {"text": text, "uri": uri},
+            "locator": {
+                "page": page_index + 1,
+                "page_index": page_index,
+                "bbox": [x0, top, x1, bottom],
+            },
+            "meta": {"uri": uri},
+        })
+    return segments
+
+
 class PDFExtractor:
     extractor_id = "pdf-text"
-    version = "1.0.0"
+    # 1.1.0 adds pdf_citation_link segments that pair a hyperlinked span's text with its URI.
+    version = "1.1.0"
     runtime_dependencies = (
         "pdfplumber", "pdfminer.six", "Pillow", "pypdfium2",
         "cryptography", "cffi", "pycparser", "charset-normalizer",
@@ -205,6 +257,14 @@ class PDFExtractor:
                                 {"page": page_index, "table": table_index, "bbox": bbox},
                                 {"row_count": len(cleaned), "bbox_coordinate_system": "pdf_points"},
                             )
+
+                    for segment in _hyperlink_citation_segments(page, page_index - 1):
+                        collector.add(
+                            segment["kind"],
+                            segment["value"],
+                            segment["locator"],
+                            segment["meta"],
+                        )
 
                     if not page_text.strip() and getattr(page, "images", []):
                         if ocr_enabled:

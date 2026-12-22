@@ -114,6 +114,48 @@ class ExtractionAdapterTests(unittest.TestCase):
         self.assertEqual(table.locator["bbox"], ["10.5", "20.25", "300.75", "400.125"])
         self.assertEqual(table.locator_type, "pdf_table_region")
 
+    def test_pdf_pairs_hyperlink_uri_with_its_covered_text(self):
+        class FakePage:
+            images = []
+            hyperlinks = [{
+                "uri": "https://example.com/",
+                "x0": 70, "x1": 540, "top": 62, "bottom": 86,
+            }]
+
+            def extract_text(self):
+                return ""
+
+            def find_tables(self):
+                return []
+
+            def extract_words(self):
+                return [
+                    {"text": "This", "x0": 72, "x1": 98, "top": 64, "bottom": 76},
+                    {"text": "domain", "x0": 102, "x1": 148, "top": 64, "bottom": 76},
+                    {"text": "is", "x0": 152, "x1": 162, "top": 64, "bottom": 76},
+                ]
+
+        class FakePdf:
+            pages = [FakePage()]
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, exc_type, exc, traceback):
+                return False
+
+        with patch("pdfplumber.open", return_value=FakePdf()):
+            result = extract(b"%PDF-test", "cite.pdf", "application/pdf")
+
+        segment = next(item for item in result.segments if item.kind == "pdf_citation_link")
+        self.assertEqual(
+            segment.value,
+            {"text": "This domain is", "uri": "https://example.com/"},
+        )
+        self.assertEqual(segment.locator["page"], 1)
+        self.assertEqual(segment.locator["bbox"], [70, 62, 540, 86])
+        self.assertEqual(segment.locator_type, "pdf_link")
+
     def test_docx_extracts_headings_paragraphs_and_table_cells(self):
         document = Document()
         document.add_heading("Contract", level=1)
