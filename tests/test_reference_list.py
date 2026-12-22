@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import unittest
 
-from cee.extraction.reference_list import parse_reference_list
+from cee.extraction.reference_list import _extract_url, parse_reference_list
 
 REFERENCES = """\
 Works cited
@@ -89,6 +89,28 @@ class ReferenceListParserTests(unittest.TestCase):
         entry = next(item for item in self.entries if item["number"] == 11)
         self.assertIn("Gartner Top 10 Strategic Technology Trends", entry["title"])
         self.assertNotIn("accessed", entry["title"])
+
+    def test_url_stops_at_boundary_not_glue_trailing_note(self):
+        # A space is always a boundary (URLs never contain spaces).
+        self.assertEqual(
+            _extract_url("https://example.com/path (accessed 2026)"),
+            "https://example.com/path",
+        )
+        # A blank line is a boundary; a single newline is a line-wrap.
+        self.assertEqual(
+            _extract_url("https://example.com/path\n\nNote after url"),
+            "https://example.com/path",
+        )
+        # A newline before an uppercase note ends the URL; a lowercase
+        # continuation is a line-wrap and is re-joined.
+        self.assertEqual(
+            _extract_url("https://example.com/path\nNote after url"),
+            "https://example.com/path",
+        )
+        self.assertEqual(
+            _extract_url("https://example.com/sovereign-cl\noud-in-2026"),
+            "https://example.com/sovereign-cloud-in-2026",
+        )
 
 
 if __name__ == "__main__":

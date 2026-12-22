@@ -14,6 +14,9 @@ VISUAL_MEMORY = "\u0629\u0631\u0643\u0627\u0630\u0644\u0627"
 LOGICAL_MEMORY = "\u0627\u0644\u0630\u0627\u0643\u0631\u0629"
 # "با" in logical order using isolated presentation forms (U+FE8F beh, U+FE8D alef).
 LOGICAL_PRESENTATION = "\uFE8F\uFE8D"
+# "تم تحليل البيانات" (logical) and its reversal, neither containing ة nor ى.
+LOGICAL_NO_FINAL = "\u062A\u0645 \u062A\u062D\u0644\u064A\u0644 \u0627\u0644\u0628\u064A\u0627\u0646\u0627\u062A"
+VISUAL_NO_FINAL = "\u062A\u0627\u0646\u0627\u064A\u0628\u0644\u0627 \u0644\u064A\u0644\u062D\u062A \u0645\u062A"
 
 
 def _bidi_available() -> bool:
@@ -63,6 +66,17 @@ class TextNormalizationTests(unittest.TestCase):
             text, mode = normalize_extracted_text(VISUAL_MEMORY)
         self.assertEqual(mode, "bidi-unavailable")
         self.assertEqual(text, unicodedata.normalize("NFKC", VISUAL_MEMORY))
+
+    def test_logical_arabic_without_final_letters_is_not_reordered(self):
+        text, mode = normalize_extracted_text(LOGICAL_NO_FINAL)
+        self.assertEqual(mode, "nfc")
+        self.assertEqual(text, LOGICAL_NO_FINAL)
+
+    @unittest.skipUnless(_bidi_available(), "python-bidi is not installed")
+    def test_visual_arabic_without_final_letters_is_reordered(self):
+        text, mode = normalize_extracted_text(VISUAL_NO_FINAL)
+        self.assertEqual(mode, "nfc+bidi")
+        self.assertEqual(text, LOGICAL_NO_FINAL)
 
     @unittest.skipUnless(_bidi_available(), "python-bidi is not installed")
     def test_visual_arabic_is_reordered_to_logical(self):
