@@ -6,6 +6,7 @@ import unittest
 
 from cee.extraction.reference_list import (
     _extract_url,
+    extract_inline_citations,
     extract_reference_entries,
     parse_reference_list,
 )
@@ -137,6 +138,30 @@ class ReferenceSectionDetectionTests(unittest.TestCase):
         entries = extract_reference_entries(text)
         self.assertEqual([item["number"] for item in entries], [1, 2])
         self.assertEqual(entries[1]["url"], "https://example.com/b")
+
+
+class InlineCitationTests(unittest.TestCase):
+    def test_inline_citations_link_to_entries_and_exclude_decimals(self):
+        body = (
+            "\u0627\u0644\u062A\u0639\u0642\u064A\u062F.1 "
+            "\u0648\u0627\u0644\u0645\u0648\u0632\u0639\u0629.3 "
+            "\u0627\u0644\u0645\u0633\u062A\u062E\u062F\u0645\u064A\u0646.13 "
+            "\u0642\u064A\u0645\u0629 1.05"
+        )
+        entries = [
+            {"number": 1, "title": "ref1", "url": None, "status": "ok"},
+            {"number": 3, "title": "ref3", "url": None, "status": "ok"},
+            {"number": 13, "title": "ref13", "url": None, "status": "ok"},
+        ]
+        citations = extract_inline_citations(body, entries)
+        self.assertEqual([c["number"] for c in citations], [1, 3, 13])
+        self.assertTrue(all(c["linked"] for c in citations))
+        self.assertEqual(citations[0]["reference"]["title"], "ref1")
+
+    def test_inline_citation_unlinked_when_number_missing(self):
+        citations = extract_inline_citations("\u062F.99", [])
+        self.assertEqual(citations[0]["linked"], False)
+        self.assertIsNone(citations[0]["reference"])
 
 
 if __name__ == "__main__":

@@ -124,3 +124,26 @@ def extract_reference_entries_from_segments(segments: list[Any]) -> list[dict[st
         if isinstance(value, str) and value.strip():
             parts.append(value)
     return extract_reference_entries("\n".join(parts))
+
+
+# In-text numeric citation marker: an Arabic letter, then a period, then 1-2
+# digits not followed by another digit (e.g. "التعقيد.1", "الموزعة.13").
+# This excludes decimals like "1.05" and standalone numbers like "73".
+_INLINE_CITE = re.compile(r"[\u0600-\u06FF]\.(\d{1,2})(?!\d)")
+
+
+def extract_inline_citations(body_text: str, reference_entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Link each in-text numeric marker (word.N) to its reference entry."""
+    if not isinstance(body_text, str):
+        return []
+    by_number = {entry["number"]: entry for entry in reference_entries}
+    citations: list[dict[str, Any]] = []
+    for match in _INLINE_CITE.finditer(body_text):
+        number = int(match.group(1))
+        citations.append({
+            "number": number,
+            "char_offset": match.start(1),
+            "linked": number in by_number,
+            "reference": by_number.get(number),
+        })
+    return citations
