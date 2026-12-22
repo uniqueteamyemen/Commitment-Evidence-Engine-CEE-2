@@ -4,7 +4,11 @@ from __future__ import annotations
 
 import unittest
 
-from cee.extraction.reference_list import _extract_url, parse_reference_list
+from cee.extraction.reference_list import (
+    _extract_url,
+    extract_reference_entries,
+    parse_reference_list,
+)
 
 REFERENCES = """\
 Works cited
@@ -111,6 +115,28 @@ class ReferenceListParserTests(unittest.TestCase):
             _extract_url("https://example.com/sovereign-cl\noud-in-2026"),
             "https://example.com/sovereign-cloud-in-2026",
         )
+
+
+class ReferenceSectionDetectionTests(unittest.TestCase):
+    def test_extracts_entries_only_after_works_cited_heading(self):
+        text = "Abstract body text\n\nWorks cited\n" + REFERENCES.split("Works cited\n", 1)[1]
+        entries = extract_reference_entries(text)
+        self.assertEqual(len(entries), 13)
+
+    def test_arabic_numbered_sections_without_heading_yield_zero(self):
+        text = (
+            "\u062A\u0642\u0631\u064A\u0631 \u062A\u062D\u0644\u064A\u0644\u064A\n"
+            "1. \u0648\u0627\u062C\u0647\u0627\u062A \u0628\u0631\u0645\u062C\u0629 \u0627\u0644\u0627\u062A\u0635\u0627\u0644\u0627\u062A\n"
+            "2. \u0648\u0627\u062C\u0647\u0627\u062A \u0628\u0631\u0645\u062C\u0629 \u0627\u0644\u0630\u0643\u0627\u0621 \u0627\u0644\u0627\u0635\u0637\u0646\u0627\u0639\u064A\n"
+            "3. \u0648\u0627\u062C\u0647\u0627\u062A \u0627\u0644\u0628\u0631\u0645\u062C\u0629 \u0627\u0644\u0645\u0627\u0644\u064A\u0629\n"
+        )
+        self.assertEqual(extract_reference_entries(text), [])
+
+    def test_english_references_heading_is_detected(self):
+        text = "Body\n\nReferences\n1. A Title, accessed 2026, https://example.com/a\n2. B Title, https://example.com/b\n"
+        entries = extract_reference_entries(text)
+        self.assertEqual([item["number"] for item in entries], [1, 2])
+        self.assertEqual(entries[1]["url"], "https://example.com/b")
 
 
 if __name__ == "__main__":

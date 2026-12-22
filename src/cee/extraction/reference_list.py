@@ -15,6 +15,30 @@ from typing import Any
 _ENTRY_START = re.compile(r"(?m)^\s*(\d{1,3})\.\s+")
 _URL_START = re.compile(r"https?://")
 
+# Conservative reference-section headings; the parser only runs after one of
+# these, so a document without such a heading yields zero references.
+_REFERENCE_HEADINGS = frozenset({
+    "references",
+    "works cited",
+    "bibliography",
+    "references cited",
+    "list of references",
+    "المراجع",
+    "قائمة المراجع",
+    "قائمة المصادر",
+    "المصادر",
+    "المراجع والمصادر",
+    "المصادر والمراجع",
+    "قائمة المصادر والمراجع",
+})
+
+
+def _normalize_heading(line: str) -> str:
+    norm = line.strip().lower()
+    norm = norm.rstrip(":.، ")
+    norm = re.sub(r"^\s*\d{1,3}\s*[.\-:]\s*", "", norm)
+    return norm.strip()
+
 
 def _extract_url(body: str) -> str | None:
     match = _URL_START.search(body)
@@ -66,3 +90,37 @@ def parse_reference_list(text: str) -> list[dict[str, Any]]:
             "status": "ok" if url else "no_url",
         })
     return entries
+
+
+def find_reference_section(text: str) -> str | None:
+    """Return the text after the first reference-section heading, or ``None``.
+
+    Conservative: only an exact (case-insensitive) heading line starts the
+    section. If no heading is found, returns ``None`` so the caller does not
+    parse the whole document.
+    """
+    if not isinstance(text, str):
+        return None
+    lines = text.splitlines()
+    for index, line in enumerate(lines):
+        if _normalize_heading(line) in _REFERENCE_HEADINGS:
+            return "\n".join(lines[index + 1:]).strip()
+    return None
+
+
+def extract_reference_entries(text: str) -> list[dict[str, Any]]:
+    """Detect the reference section and parse only it; empty without a heading."""
+    section = find_reference_section(text)
+    if section is None:
+        return []
+    return parse_reference_list(section)
+
+
+def extract_reference_entries_from_segments(segments: list[Any]) -> list[dict[str, Any]]:
+    """Join text-bearing segments in order and extract the reference section."""
+    parts: list[str] = []
+    for segment in segments:
+        value = getattr(segment, "value", segment)
+        if isinstance(value, str) and value.strip():
+            parts.append(value)
+    return extract_reference_entries("\n".join(parts))
