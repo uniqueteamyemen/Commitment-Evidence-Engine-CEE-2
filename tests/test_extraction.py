@@ -153,7 +153,7 @@ class ExtractionAdapterTests(unittest.TestCase):
             {"text": "This domain is", "uri": "https://example.com/"},
         )
         self.assertEqual(segment.locator["page"], 1)
-        self.assertEqual(segment.locator["bbox"], [70, 62, 540, 86])
+        self.assertEqual(segment.locator["bbox"], ["70", "62", "540", "86"])
         self.assertEqual(segment.locator_type, "pdf_link")
 
     def test_docx_extracts_headings_paragraphs_and_table_cells(self):
