@@ -28,6 +28,7 @@ extraction = [
     "openpyxl>=3.1,<4",
     "beautifulsoup4>=4.12,<5",
     "charset-normalizer>=3,<4",
+    "python-bidi>=0.4,<1",
 ]
 ocr = [
     "Pillow>=13,<14",

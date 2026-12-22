@@ -21,6 +21,7 @@ from .registry import (
     UnreadableDocumentError,
 )
 from .models import ExtractionStatus
+from .text_normalization import normalize_extracted_text
 
 
 def _extension(filename: str) -> str:
@@ -218,12 +219,16 @@ class PDFExtractor:
                             "page": page_index,
                             "detail": type(exc).__name__,
                         })
+                    page_text, text_mode = normalize_extracted_text(page_text)
                     if page_text.strip():
+                        text_meta = {"extraction_method": "native_text"}
+                        if text_mode != "none":
+                            text_meta["arabic_normalization"] = text_mode
                         collector.add(
                             "pdf_page_text",
                             page_text,
                             {"page": page_index, "page_index": page_index - 1},
-                            {"extraction_method": "native_text"},
+                            text_meta,
                         )
                     try:
                         table_objects = page.find_tables() or []
@@ -276,11 +281,15 @@ class PDFExtractor:
                                     language=options.get("ocr_language", "eng"),
                                 )
                                 if recognized.strip():
+                                    recognized, text_mode = normalize_extracted_text(recognized)
+                                    ocr_meta_out = {"extraction_method": "ocr", **ocr_meta}
+                                    if text_mode != "none":
+                                        ocr_meta_out["arabic_normalization"] = text_mode
                                     collector.add(
                                         "pdf_page_text",
                                         recognized,
                                         {"page": page_index, "page_index": page_index - 1},
-                                        {"extraction_method": "ocr", **ocr_meta},
+                                        ocr_meta_out,
                                     )
                                 else:
                                     warnings.append({"code": "OCR_NO_TEXT", "page": page_index})
