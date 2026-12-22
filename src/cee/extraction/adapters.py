@@ -187,7 +187,9 @@ def _hyperlink_citation_segments(page, page_index: int) -> list[dict]:
             "locator": {
                 "page": page_index + 1,
                 "page_index": page_index,
-                "bbox": [x0, top, x1, bottom],
+                # String coordinates avoid float values, which canonical
+                # JSON forbids; matches the pdf_table_region convention.
+                "bbox": [str(x0), str(top), str(x1), str(bottom)],
             },
             "meta": {"uri": uri},
         })
