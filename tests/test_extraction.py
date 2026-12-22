@@ -274,6 +274,22 @@ class ExtractionAdapterTests(unittest.TestCase):
         )
         self.assertEqual(table_row.value, ["Paper", "50"])
 
+    def test_html_script_and_style_numbers_are_not_extracted(self):
+        html = (
+            b"<!doctype html><html><head><title>Page</title>"
+            b"<script>var chartValues = [111, 222, 333];</script>"
+            b"<style>.x{content:'444'}</style></head>"
+            b"<body><p>Visible sentence.</p></body></html>"
+        )
+        result = extract(html, "page.html", "text/html")
+        all_values = " ".join(
+            item.value if isinstance(item.value, str) else " ".join(map(str, item.value))
+            for item in result.segments
+        )
+        self.assertIn("Visible sentence.", all_values)
+        for number in ("111", "222", "333", "444"):
+            self.assertNotIn(number, all_values)
+
     def test_json_decimal_numbers_keep_exact_decimal_text_and_are_canonical(self):
         result = extract(
             b'{"ratio":12.345678901234567890,"integer":12}',

@@ -667,6 +667,11 @@ class HTMLExtractor:
                 code="HTML_PARSE_ERROR",
             ) from exc
 
+        # Script/style content is not source text; remove it before any text
+        # extraction so embedded numbers/JS never surface as evidence segments.
+        for node in soup.find_all(["script", "style"]):
+            node.decompose()
+
         # Preserve the original parsed DOM: CSS nth-of-type locators must refer
         # to source positions, not a cleaned tree with nodes removed.
         title = soup.title.get_text(" ", strip=True) if soup.title else ""
