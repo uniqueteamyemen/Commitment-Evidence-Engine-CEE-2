@@ -20,8 +20,18 @@ def _extract_url(body: str) -> str | None:
     match = _URL_START.search(body)
     if not match:
         return None
-    # URLs contain no whitespace; a line-wrap inserts whitespace inside the URL.
-    url = re.sub(r"\s+", "", body[match.start():])
+    tail = body[match.start():]
+    # A URL never contains a space/tab, and a blank line is a hard boundary.
+    # A single newline is a line-wrap only when the next line continues the URL
+    # with a lowercase/URL character; a newline followed by an uppercase letter,
+    # digit, or Arabic letter starts a note and ends the URL.
+    boundary = re.search(
+        r"[ \t]|\r?\n\s*\r?\n|\r?\n(?=[A-Z0-9\u0600-\u06FF(])",
+        tail,
+    )
+    if boundary:
+        tail = tail[:boundary.start()]
+    url = re.sub(r"\r?\n", "", tail)
     url = url.rstrip(".,;)\"']>")
     return url or None
 
