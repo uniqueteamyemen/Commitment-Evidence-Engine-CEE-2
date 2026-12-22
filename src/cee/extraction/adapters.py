@@ -23,6 +23,16 @@ from .registry import (
 from .models import ExtractionStatus
 from .text_normalization import normalize_extracted_text
 
+_MODE_PRIORITY = {"bidi-unavailable": 3, "nfc+bidi": 2, "nfc": 1, "none": 0}
+
+
+def _worse_mode(*modes: str) -> str:
+    worst = "none"
+    for mode in modes:
+        if _MODE_PRIORITY.get(mode, 0) > _MODE_PRIORITY.get(worst, 0):
+            worst = mode
+    return worst
+
 
 def _extension(filename: str) -> str:
     path = urlsplit(filename).path
@@ -205,6 +215,7 @@ class PDFExtractor:
         warnings = []
         page_count = 0
         scanned_pages = []
+        bidi_unavailable_pages: list[int] = []
         ocr_enabled = options.get("ocr", False)
         try:
             with pdfplumber.open(BytesIO(data)) as pdf:
@@ -220,6 +231,8 @@ class PDFExtractor:
                             "detail": type(exc).__name__,
                         })
                     page_text, text_mode = normalize_extracted_text(page_text)
+                    if text_mode == "bidi-unavailable":
+                        bidi_unavailable_pages.append(page_index)
                     if page_text.strip():
                         text_meta = {"extraction_method": "native_text"}
                         if text_mode != "none":
@@ -251,16 +264,26 @@ class PDFExtractor:
                                 "detail": type(exc).__name__,
                             })
                             continue
-                        cleaned = [
-                            [cell if cell is not None else "" for cell in row]
-                            for row in table
-                        ]
+                        cleaned = []
+                        table_mode = "none"
+                        for row in table:
+                            new_row = []
+                            for cell in row:
+                                cell = cell if cell is not None else ""
+                                if isinstance(cell, str) and cell.strip():
+                                    cell, cell_mode = normalize_extracted_text(cell)
+                                    table_mode = _worse_mode(table_mode, cell_mode)
+                                new_row.append(cell)
+                            cleaned.append(new_row)
                         if any(any(str(cell).strip() for cell in row) for row in cleaned):
+                            table_meta = {"row_count": len(cleaned), "bbox_coordinate_system": "pdf_points"}
+                            if table_mode != "none":
+                                table_meta["arabic_normalization"] = table_mode
                             collector.add(
                                 "pdf_table",
                                 cleaned,
                                 {"page": page_index, "table": table_index, "bbox": bbox},
-                                {"row_count": len(cleaned), "bbox_coordinate_system": "pdf_points"},
+                                table_meta,
                             )
 
                     for segment in _hyperlink_citation_segments(page, page_index - 1):
@@ -309,6 +332,13 @@ class PDFExtractor:
                 f"PDF parser could not read the document ({type(exc).__name__}).",
                 code="PDF_PARSE_ERROR",
             ) from exc
+
+        if bidi_unavailable_pages:
+            warnings.append({
+                "code": "ARABIC_BIDI_UNAVAILABLE",
+                "pages": sorted(set(bidi_unavailable_pages)),
+                "detail": "Arabic text appears to be in visual order but python-bidi is unavailable; the text was not reordered.",
+            })
 
         if scanned_pages:
             warnings.append({
@@ -371,6 +401,7 @@ class DOCXExtractor:
                 paragraph = Paragraph(child, document)
                 paragraph_index += 1
                 text = paragraph.text or ""
+                text, text_mode = normalize_extracted_text(text)
                 if text.strip():
                     style_name = paragraph.style.name if paragraph.style is not None else "Normal"
                     kind = "heading" if style_name.lower().startswith("heading") or style_name.lower() == "title" else "paragraph"
@@ -378,11 +409,14 @@ class DOCXExtractor:
                     paragraph_id = child.get("{http://schemas.microsoft.com/office/word/2010/wordml}paraId")
                     if paragraph_id:
                         locator["paragraph_id"] = paragraph_id
+                    para_meta = {"style": style_name}
+                    if text_mode != "none":
+                        para_meta["arabic_normalization"] = text_mode
                     collector.add(
                         kind,
                         text,
                         locator,
-                        {"style": style_name},
+                        para_meta,
                     )
             elif isinstance(child, CT_Tbl):
                 table = Table(child, document)
@@ -391,9 +425,13 @@ class DOCXExtractor:
                     row_values = []
                     for column_index, cell in enumerate(row.cells, start=1):
                         value = cell.text or ""
+                        value, cell_mode = normalize_extracted_text(value)
                         row_values.append(value)
                         if value.strip():
                             cell_count += 1
+                            cell_meta = {}
+                            if cell_mode != "none":
+                                cell_meta["arabic_normalization"] = cell_mode
                             collector.add(
                                 "docx_table_cell",
                                 value,
@@ -402,6 +440,7 @@ class DOCXExtractor:
                                     "row": row_index,
                                     "column": column_index,
                                 },
+                                cell_meta,
                             )
                     if collector.truncated:
                         break
@@ -631,6 +670,7 @@ class HTMLExtractor:
         # Preserve the original parsed DOM: CSS nth-of-type locators must refer
         # to source positions, not a cleaned tree with nodes removed.
         title = soup.title.get_text(" ", strip=True) if soup.title else ""
+        title, _title_mode = normalize_extracted_text(title)
         canonical = soup.find("link", rel=lambda value: value and "canonical" in value)
         canonical_url = canonical.get("href") if canonical else None
         headings = 0
@@ -639,26 +679,39 @@ class HTMLExtractor:
         links = 0
 
         if title:
-            collector.add("html_title", title, {"selector": "head > title"})
+            title_meta = {}
+            if _title_mode != "none":
+                title_meta["arabic_normalization"] = _title_mode
+            collector.add("html_title", title, {"selector": "head > title"}, title_meta)
         for node in soup.find_all(["h1", "h2", "h3", "h4", "h5", "h6"]):
             value = node.get_text(" ", strip=True)
+            value, _mode = normalize_extracted_text(value)
             if value:
                 headings += 1
+                heading_meta = {"tag": node.name}
+                if _mode != "none":
+                    heading_meta["arabic_normalization"] = _mode
                 collector.add(
                     "html_heading",
                     value,
                     {"selector": _css_locator(node), "tag": node.name},
+                    heading_meta,
                 )
                 if collector.truncated:
                     break
         for node in soup.find_all(["p", "blockquote", "pre", "address"]):
             value = node.get_text(" ", strip=True)
+            value, _mode = normalize_extracted_text(value)
             if value:
                 text_blocks += 1
+                block_meta = {"tag": node.name}
+                if _mode != "none":
+                    block_meta["arabic_normalization"] = _mode
                 collector.add(
                     "html_text_block",
                     value,
                     {"selector": _css_locator(node), "tag": node.name},
+                    block_meta,
                 )
                 if collector.truncated:
                     break
@@ -668,8 +721,21 @@ class HTMLExtractor:
             table_selector = _css_locator(table)
             for row_index, row in enumerate(table.find_all("tr"), start=1):
                 cells = row.find_all(["th", "td"], recursive=False)
-                values = [cell.get_text(" ", strip=True) for cell in cells]
+                values = []
+                row_mode = "none"
+                for cell in cells:
+                    cell_text = cell.get_text(" ", strip=True)
+                    cell_text, _mode = normalize_extracted_text(cell_text)
+                    row_mode = _worse_mode(row_mode, _mode)
+                    values.append(cell_text)
                 if values:
+                    row_meta = {
+                        "table_selector": table_selector,
+                        "row": row_index,
+                        "columns": len(values),
+                    }
+                    if row_mode != "none":
+                        row_meta["arabic_normalization"] = row_mode
                     collector.add(
                         "html_table_row",
                         values,
@@ -678,6 +744,7 @@ class HTMLExtractor:
                             "row": row_index,
                             "columns": len(values),
                         },
+                        row_meta,
                     )
                 if collector.truncated:
                     break
@@ -686,13 +753,18 @@ class HTMLExtractor:
 
         for link_index, node in enumerate(soup.find_all("a", href=True), start=1):
             links += 1
+            link_text = node.get_text(" ", strip=True)
+            link_text, _mode = normalize_extracted_text(link_text)
+            link_meta = {"selector": _css_locator(node), "link_index": link_index}
+            if _mode != "none":
+                link_meta["arabic_normalization"] = _mode
             collector.add(
                 "html_link",
                 {
-                    "text": node.get_text(" ", strip=True),
+                    "text": link_text,
                     "href": node.get("href"),
                 },
-                {"selector": _css_locator(node), "link_index": link_index},
+                link_meta,
             )
             if collector.truncated:
                 break
@@ -825,8 +897,12 @@ class TXTExtractor:
             start = offset
             offset += len(raw_line)
             value = raw_line.rstrip("\r\n")
+            value, text_mode = normalize_extracted_text(value)
             if value:
                 line_count += 1
+                line_meta = {}
+                if text_mode != "none":
+                    line_meta["arabic_normalization"] = text_mode
                 collector.add(
                     "text_line",
                     value,
@@ -836,6 +912,7 @@ class TXTExtractor:
                         "char_end": start + len(value),
                         "offset_unit": "unicode_code_points",
                     },
+                    line_meta,
                 )
             if collector.truncated:
                 break
