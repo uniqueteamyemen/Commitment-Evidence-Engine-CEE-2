@@ -116,6 +116,11 @@ class ReferenceListParserTests(unittest.TestCase):
             _extract_url("https://example.com/sovereign-cl\noud-in-2026"),
             "https://example.com/sovereign-cloud-in-2026",
         )
+        # An uppercase single-word continuation (no space) is still a URL wrap.
+        self.assertEqual(
+            _extract_url("https://example.com/Sovereign\nCloud"),
+            "https://example.com/SovereignCloud",
+        )
 
     def test_url_stops_at_comma_followed_by_digit(self):
         self.assertEqual(

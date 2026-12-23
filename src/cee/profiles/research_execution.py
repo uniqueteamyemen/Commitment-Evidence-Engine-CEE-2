@@ -155,6 +155,30 @@ class ResearchProfileRunService:
         claim_text = claim_value
         source_text = source_value
 
+        # Match the claim against the full source text (every text segment of the
+        # extraction), not just the single accepted evidence segment, so a
+        # web-page source is compared against its whole page rather than one block.
+        try:
+            source_row = evidence_rows[source_evidence_id]
+            source_obs_row = source_observations[source_row.source_id]
+            source_extraction_id = inspected[source_evidence_id]["extraction"]["extraction_id"]
+            full_segments = self.evidence_service.list_segments(
+                tenant_id=tenant_id,
+                case_id=case_id,
+                input_id=source_obs_row.input_id,
+                extraction_id=source_extraction_id,
+            )["segments"]
+            text_parts = [
+                segment.get("value")
+                for segment in full_segments
+                if isinstance(segment.get("value"), str) and segment.get("value", "").strip()
+            ]
+            if text_parts:
+                source_text = "\n".join(text_parts)
+        except Exception:
+            # Keep the single accepted segment as a safe fallback.
+            pass
+
         # The matched source is the accepted evidence record itself. This observation
         # describes what this run consumed; it is not a claim that the whole external
         # source was completely captured. The underlying acquisition outcome is kept

@@ -48,13 +48,12 @@ def _extract_url(body: str) -> str | None:
         return None
     tail = body[match.start():]
     # A URL never contains a space/tab, and a blank line is a hard boundary.
-    # A single newline is a line-wrap only when the next line continues the URL
-    # with a lowercase/URL character; a newline followed by an uppercase letter,
-    # digit, or Arabic letter starts a note and ends the URL. A comma followed by
-    # a digit is a page/entry delimiter (e.g. "...,13" glued to the URL), not a
-    # URL character in a reference list.
+    # A single newline continues the URL (a line-wrap) unless the next line
+    # contains a space (a prose note), or starts a new numbered/Arabic entry.
+    # This re-joins URLs wrapped with either lowercase or uppercase letters,
+    # while still stopping before a trailing note like "Note after url".
     boundary = re.search(
-        r"[ \t]|\r?\n\s*\r?\n|\r?\n(?=[A-Z0-9\u0600-\u06FF(])|,(?=\d)",
+        r"[ \t]|\r?\n\s*\r?\n|\r?\n(?=[^\r\n]*[ \t])|\r?\n(?=[0-9\u0600-\u06FF(])|,(?=\d)",
         tail,
     )
     if boundary:
