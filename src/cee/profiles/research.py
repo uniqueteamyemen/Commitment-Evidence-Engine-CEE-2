@@ -23,7 +23,19 @@ from ..platform import (
 from ..schema import canonical_bytes, sha256_hex
 
 
-RESEARCH_RULESET_VERSION = "research-lexical/0.1"
+RESEARCH_RULESET_VERSION = "research-lexical/0.2"
+
+# Graduated coverage bands (Obama Evidence Gate uses 0.65 for "passed").
+COVERAGE_ALIGNED_THRESHOLD_PERMILLE = 650
+COVERAGE_PARTIAL_THRESHOLD_PERMILLE = 300
+
+
+def _match_status(coverage_permille: int) -> str:
+    if coverage_permille >= COVERAGE_ALIGNED_THRESHOLD_PERMILLE:
+        return "lexically_aligned"
+    if coverage_permille >= COVERAGE_PARTIAL_THRESHOLD_PERMILLE:
+        return "partial_alignment"
+    return "lexical_gaps"
 
 DEFAULT_STOP_WORDS = frozenset({
     "the", "and", "for", "during", "with", "from", "that", "this", "was", "were",
@@ -158,8 +170,8 @@ def review_claim_source(
         raise ValueError("source_valid/source_partial requires non-empty source_text")
 
     matched = lexical_match(claim_text, text, stop_words=stop_words)
-    match_status = "source_partial" if source.outcome == SourceOutcome.PARTIAL else (
-        "lexically_aligned" if matched["lexical_coverage_permille"] == 1000 else "lexical_gaps"
+    match_status = "source_partial" if source.outcome == SourceOutcome.PARTIAL else _match_status(
+        matched["lexical_coverage_permille"]
     )
     return ClaimSourceMatch(
         claim_id=claim_id,

@@ -72,7 +72,11 @@ class SourceAcquisitionService:
         max_redirects: int = 5,
         allowed_http_ports: tuple[int, ...] = (80, 443),
         max_attempts_ceiling: int = 10,
-        user_agent: str = "CEE-Source-Acquisition/0.2",
+        user_agent: str = (
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+            "AppleWebKit/537.36 (KHTML, like Gecko) "
+            "Chrome/120.0.0.0 Safari/537.36"
+        ),
     ) -> None:
         for name, value in (
             ("default_max_pages", default_max_pages),

@@ -244,7 +244,8 @@ class SafeHTTPFetcher:
                         f"GET {target} HTTP/1.1\r\n"
                         f"Host: {host_header}\r\n"
                         f"User-Agent: {self.user_agent}\r\n"
-                        "Accept: */*\r\n"
+                        "Accept: text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8\r\n"
+                        "Accept-Language: en-US,en;q=0.9\r\n"
                         "Accept-Encoding: identity\r\n"
                         "Connection: close\r\n\r\n"
                     )
