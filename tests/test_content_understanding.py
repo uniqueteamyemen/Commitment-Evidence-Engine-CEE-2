@@ -16,6 +16,20 @@ class ContentFrameTests(TestCase):
         frame = build_content_frame("The shipment was delivered to the port.")
         self.assertFalse(frame.negation)
 
+    def test_english_words_containing_no_or_not_are_not_negation(self):
+        for text in (
+            "The economics of innovation and knowledge.",
+            "This is notably a failure of the system.",
+        ):
+            self.assertFalse(build_content_frame(text).negation, text)
+
+    def test_arabic_words_containing_la_or_ma_are_not_negation(self):
+        for text in (
+            "الاقتصاد والمال والإعلان",
+            "السلام والماكينة",
+        ):
+            self.assertFalse(build_content_frame(text).negation, text)
+
     def test_quantities_and_years_are_extracted(self):
         frame = build_content_frame("420 boxes shipped to Aden in 2025, 3.5% growth.")
         self.assertIn(("420", "boxes"), frame.quantities)

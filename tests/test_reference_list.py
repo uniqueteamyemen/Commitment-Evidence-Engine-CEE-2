@@ -117,6 +117,12 @@ class ReferenceListParserTests(unittest.TestCase):
             "https://example.com/sovereign-cloud-in-2026",
         )
 
+    def test_url_stops_at_comma_followed_by_digit(self):
+        self.assertEqual(
+            _extract_url("https://example.com/impact-of-ait-on-mobile-authentication/,13"),
+            "https://example.com/impact-of-ait-on-mobile-authentication/",
+        )
+
 
 class ReferenceSectionDetectionTests(unittest.TestCase):
     def test_extracts_entries_only_after_works_cited_heading(self):
