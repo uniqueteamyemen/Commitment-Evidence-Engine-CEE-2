@@ -123,6 +123,19 @@ class ReferenceListParserTests(unittest.TestCase):
             "https://example.com/impact-of-ait-on-mobile-authentication/",
         )
 
+    def test_glued_comma_number_starts_next_entry(self):
+        text = (
+            "Works cited\n"
+            "12. The Impact of AIT Fraud on Mobile Authentication\n"
+            "https://example.com/impact-of-ait-on-mobile-authentic\n"
+            "ation/\n"
+            ",13. SMS Pumping Fraud Detection Market Research Report\n"
+            "https://dataintelo.com/report/sms-pumping-fraud-detection-market\n"
+        )
+        entries = parse_reference_list(text)
+        self.assertEqual([item["number"] for item in entries], [12, 13])
+        self.assertEqual(entries[1]["url"], "https://dataintelo.com/report/sms-pumping-fraud-detection-market")
+
 
 class ReferenceSectionDetectionTests(unittest.TestCase):
     def test_extracts_entries_only_after_works_cited_heading(self):

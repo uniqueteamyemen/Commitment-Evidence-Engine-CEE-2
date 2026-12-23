@@ -512,7 +512,7 @@ class CommitmentProfileRunIntegrationTests(unittest.TestCase):
         self.assertEqual(response.status_code, 201, response.text)
         created = response.json()
         self.assertEqual(created["manifest"]["profile_id"], "research.claim_source_review")
-        self.assertEqual(created["manifest"]["ruleset_version"], "research-lexical/0.1")
+        self.assertEqual(created["manifest"]["ruleset_version"], "research-lexical/0.2")
         self.assertEqual(len(created["manifest"]["evidence_refs"]), 2)
         result_payload = created["result"]["result_payload"]
         self.assertEqual(result_payload["claim_id"], claim_evidence_id)

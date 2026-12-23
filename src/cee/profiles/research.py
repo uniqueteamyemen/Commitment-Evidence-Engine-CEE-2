@@ -23,7 +23,19 @@ from ..platform import (
 from ..schema import canonical_bytes, sha256_hex
 
 
-RESEARCH_RULESET_VERSION = "research-lexical/0.1"
+RESEARCH_RULESET_VERSION = "research-lexical/0.2"
+
+# Graduated coverage bands (Obama Evidence Gate uses 0.65 for "passed").
+COVERAGE_ALIGNED_THRESHOLD_PERMILLE = 650
+COVERAGE_PARTIAL_THRESHOLD_PERMILLE = 300
+
+
+def _match_status(coverage_permille: int) -> str:
+    if coverage_permille >= COVERAGE_ALIGNED_THRESHOLD_PERMILLE:
+        return "lexically_aligned"
+    if coverage_permille >= COVERAGE_PARTIAL_THRESHOLD_PERMILLE:
+        return "partial_alignment"
+    return "lexical_gaps"
 
 DEFAULT_STOP_WORDS = frozenset({
     "the", "and", "for", "during", "with", "from", "that", "this", "was", "were",
@@ -74,6 +86,24 @@ def tokenize(text: str, stop_words: Iterable[str] = DEFAULT_STOP_WORDS) -> froze
     return frozenset(token.casefold() for token in TOKEN_PATTERN.findall(text) if token.casefold() not in stop)
 
 
+_ARABIC_SCRIPT = re.compile(r"[\u0600-\u06ff]")
+_ARABIC_TOKEN = re.compile(r"^[\u0600-\u06ff0-9]+$")
+
+
+def _has_arabic(text: str) -> bool:
+    return bool(_ARABIC_SCRIPT.search(text))
+
+
+def _cross_lingual_bridgeable(required: frozenset[str]) -> frozenset[str]:
+    """Keep only script-neutral tokens (Latin + numeric) for cross-lingual match.
+
+    Arabic words cannot appear verbatim in an English source, so they are not
+    required when the claim and source use different scripts. Latin acronyms
+    (ACH, AIT), brand names (Plaid Signal), and numbers stay required.
+    """
+    return frozenset(t for t in required if not _ARABIC_TOKEN.fullmatch(t))
+
+
 def lexical_match(
     claim_text: str,
     source_text: str,
@@ -89,6 +119,9 @@ def lexical_match(
     stop_words = tuple(stop_words)
     required = tokenize(claim_text, stop_words)
     present = tokenize(source_text, stop_words)
+    if _has_arabic(claim_text) != _has_arabic(source_text):
+        # Cross-lingual bridge: only Latin + numeric tokens can match.
+        required = _cross_lingual_bridgeable(required)
     matched = sorted(required & present)
     missing = sorted(required - present)
     score_permille = ((len(matched) * 1000 + len(required) // 2) // len(required)) if required else 0
@@ -158,8 +191,8 @@ def review_claim_source(
         raise ValueError("source_valid/source_partial requires non-empty source_text")
 
     matched = lexical_match(claim_text, text, stop_words=stop_words)
-    match_status = "source_partial" if source.outcome == SourceOutcome.PARTIAL else (
-        "lexically_aligned" if matched["lexical_coverage_permille"] == 1000 else "lexical_gaps"
+    match_status = "source_partial" if source.outcome == SourceOutcome.PARTIAL else _match_status(
+        matched["lexical_coverage_permille"]
     )
     return ClaimSourceMatch(
         claim_id=claim_id,

@@ -56,7 +56,12 @@ def register_handlers(registry: JobHandlerRegistry) -> None:
         max_attempts_ceiling=int(
             os.environ.get("CEE_ACQUISITION_MAX_ATTEMPTS_CEILING", "10")
         ),
-        user_agent=os.environ.get("CEE_ACQUISITION_USER_AGENT", "CEE-Source-Acquisition/0.2"),
+        user_agent=os.environ.get(
+            "CEE_ACQUISITION_USER_AGENT",
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+            "AppleWebKit/537.36 (KHTML, like Gecko) "
+            "Chrome/120.0.0.0 Safari/537.36",
+        ),
     )
     configured_adapter_modules = tuple(
         item.strip()

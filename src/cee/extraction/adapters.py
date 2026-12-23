@@ -669,9 +669,10 @@ class HTMLExtractor:
                 code="HTML_PARSE_ERROR",
             ) from exc
 
-        # Script/style content is not source text; remove it before any text
-        # extraction so embedded numbers/JS never surface as evidence segments.
-        for node in soup.find_all(["script", "style"]):
+        # Script/style/noscript/svg are not source text, and nav/footer are
+        # boilerplate; remove them before any text extraction so embedded
+        # numbers/JS and site chrome never surface as evidence segments.
+        for node in soup.find_all(["script", "style", "noscript", "svg", "nav", "footer"]):
             node.decompose()
 
         # Preserve the original parsed DOM: CSS nth-of-type locators must refer

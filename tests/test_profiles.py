@@ -159,11 +159,30 @@ class ResearchMatcherTests(unittest.TestCase):
             claim_id="claim:2",
             claim_text="Study included 420 participants and three hospitals",
             source=self.valid_source,
-            source_text="The study included participants in two regional sites.",
+            source_text="Study of unrelated weather patterns.",
         )
         self.assertEqual(result.match_status, "lexical_gaps")
         self.assertIn("420", result.missing_numeric_anchors)
         self.assertTrue(result.missing_tokens)
+
+    def test_partial_alignment_band_below_full_coverage(self):
+        result = review_claim_source(
+            claim_id="claim:partial",
+            claim_text="Study included 420 participants and three hospitals",
+            source=self.valid_source,
+            source_text="The study included participants in two regional sites.",
+        )
+        self.assertEqual(result.match_status, "partial_alignment")
+
+    def test_cross_lingual_bridge_matches_latin_tokens_in_arabic_claim(self):
+        result = lexical_match(
+            "تستخدم مؤسسات Plaid Signal للحد من ارتجاعات ACH بنسبة 50",
+            "Plaid Signal reduces ACH returns by 50",
+            stop_words=(),
+        )
+        self.assertEqual(result["lexical_coverage_permille"], 1000)
+        self.assertIn("plaid", result["matched_tokens"])
+        self.assertIn("ach", result["matched_tokens"])
 
     def test_empty_source_returns_no_percentage(self):
         source = SourceObservation(
