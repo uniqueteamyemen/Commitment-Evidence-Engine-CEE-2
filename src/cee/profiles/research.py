@@ -86,6 +86,24 @@ def tokenize(text: str, stop_words: Iterable[str] = DEFAULT_STOP_WORDS) -> froze
     return frozenset(token.casefold() for token in TOKEN_PATTERN.findall(text) if token.casefold() not in stop)
 
 
+_ARABIC_SCRIPT = re.compile(r"[\u0600-\u06ff]")
+_ARABIC_TOKEN = re.compile(r"^[\u0600-\u06ff0-9]+$")
+
+
+def _has_arabic(text: str) -> bool:
+    return bool(_ARABIC_SCRIPT.search(text))
+
+
+def _cross_lingual_bridgeable(required: frozenset[str]) -> frozenset[str]:
+    """Keep only script-neutral tokens (Latin + numeric) for cross-lingual match.
+
+    Arabic words cannot appear verbatim in an English source, so they are not
+    required when the claim and source use different scripts. Latin acronyms
+    (ACH, AIT), brand names (Plaid Signal), and numbers stay required.
+    """
+    return frozenset(t for t in required if not _ARABIC_TOKEN.fullmatch(t))
+
+
 def lexical_match(
     claim_text: str,
     source_text: str,
@@ -101,6 +119,9 @@ def lexical_match(
     stop_words = tuple(stop_words)
     required = tokenize(claim_text, stop_words)
     present = tokenize(source_text, stop_words)
+    if _has_arabic(claim_text) != _has_arabic(source_text):
+        # Cross-lingual bridge: only Latin + numeric tokens can match.
+        required = _cross_lingual_bridgeable(required)
     matched = sorted(required & present)
     missing = sorted(required - present)
     score_permille = ((len(matched) * 1000 + len(required) // 2) // len(required)) if required else 0

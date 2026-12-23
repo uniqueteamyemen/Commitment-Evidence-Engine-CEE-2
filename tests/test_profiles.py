@@ -174,6 +174,16 @@ class ResearchMatcherTests(unittest.TestCase):
         )
         self.assertEqual(result.match_status, "partial_alignment")
 
+    def test_cross_lingual_bridge_matches_latin_tokens_in_arabic_claim(self):
+        result = lexical_match(
+            "تستخدم مؤسسات Plaid Signal للحد من ارتجاعات ACH بنسبة 50",
+            "Plaid Signal reduces ACH returns by 50",
+            stop_words=(),
+        )
+        self.assertEqual(result["lexical_coverage_permille"], 1000)
+        self.assertIn("plaid", result["matched_tokens"])
+        self.assertIn("ach", result["matched_tokens"])
+
     def test_empty_source_returns_no_percentage(self):
         source = SourceObservation(
             source_id="source:empty",
