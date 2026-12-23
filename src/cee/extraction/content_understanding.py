@@ -59,8 +59,11 @@ class ContentFrame:
         }
 
 
-def _contains(text_lower: str, markers: set[str]) -> bool:
-    return any(marker in text_lower for marker in markers)
+def _contains_any_word(text: str, markers: set[str]) -> bool:
+    # Word-level (token) match, never substring: "economics"/"innovation"/
+    # "notably"/"الاقتصاد"/"السلام" must not be treated as negation.
+    tokens = set(_TOKEN_RE.findall(text.lower()))
+    return bool(tokens & markers)
 
 
 def _extract_exceptions(text: str) -> tuple[str, ...]:
@@ -79,7 +82,7 @@ def build_content_frame(text: str) -> ContentFrame:
     if not isinstance(text, str):
         raise TypeError("text must be a string")
     low = text.lower()
-    negation = _contains(low, _NEGATION_EN) or _contains(low, _NEGATION_AR)
+    negation = _contains_any_word(low, _NEGATION_EN) or _contains_any_word(low, _NEGATION_AR)
     exceptions = _extract_exceptions(text)
     quantities = tuple((m.group(1).replace(" ", "").replace(",", ""), m.group(2)) for m in _NUMBER_RE.finditer(text))
     years = tuple(_YEAR_RE.findall(text))

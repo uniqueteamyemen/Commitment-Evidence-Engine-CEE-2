@@ -48,9 +48,11 @@ def _extract_url(body: str) -> str | None:
     # A URL never contains a space/tab, and a blank line is a hard boundary.
     # A single newline is a line-wrap only when the next line continues the URL
     # with a lowercase/URL character; a newline followed by an uppercase letter,
-    # digit, or Arabic letter starts a note and ends the URL.
+    # digit, or Arabic letter starts a note and ends the URL. A comma followed by
+    # a digit is a page/entry delimiter (e.g. "...,13" glued to the URL), not a
+    # URL character in a reference list.
     boundary = re.search(
-        r"[ \t]|\r?\n\s*\r?\n|\r?\n(?=[A-Z0-9\u0600-\u06FF(])",
+        r"[ \t]|\r?\n\s*\r?\n|\r?\n(?=[A-Z0-9\u0600-\u06FF(])|,(?=\d)",
         tail,
     )
     if boundary:
