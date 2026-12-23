@@ -1,0 +1,44 @@
+from unittest import TestCase
+
+from cee.extraction.content_understanding import build_content_frame, match_frames
+
+
+class ContentFrameTests(TestCase):
+    def test_english_negation_is_detected(self):
+        frame = build_content_frame("The shipment was not delivered to the port.")
+        self.assertTrue(frame.negation)
+
+    def test_arabic_negation_is_detected(self):
+        frame = build_content_frame("لم تصل الشحنة إلى الميناء.")
+        self.assertTrue(frame.negation)
+
+    def test_positive_sentence_is_not_negated(self):
+        frame = build_content_frame("The shipment was delivered to the port.")
+        self.assertFalse(frame.negation)
+
+    def test_quantities_and_years_are_extracted(self):
+        frame = build_content_frame("420 boxes shipped to Aden in 2025, 3.5% growth.")
+        self.assertIn(("420", "boxes"), frame.quantities)
+        self.assertIn(("3.5", "%"), frame.quantities)
+        self.assertIn("2025", frame.years)
+
+    def test_exception_clause_is_captured(self):
+        frame = build_content_frame("Growth was positive except in the third quarter.")
+        self.assertTrue(frame.exceptions)
+        self.assertTrue(any("third quarter" in e for e in frame.exceptions))
+
+    def test_negation_disagreement_is_flagged(self):
+        claim = build_content_frame("The service was not interrupted.")
+        source = build_content_frame("The service was interrupted.")
+        result = match_frames(claim, source)
+        self.assertFalse(result["negation_agrees"])
+        self.assertTrue(result["claim_negated"])
+        self.assertFalse(result["source_negated"])
+
+    def test_structural_overlap_computes_matched_and_missing(self):
+        claim = build_content_frame("B2B saas friendly fraud prevention")
+        source = build_content_frame("B2B saas friendly fraud prevention glossary")
+        result = match_frames(claim, source)
+        self.assertEqual(result["core_overlap"], 1.0)
+        self.assertIn("fraud", result["matched_tokens"])
+        self.assertEqual(result["missing_tokens"], [])
