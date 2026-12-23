@@ -38,10 +38,14 @@ _ENTITY_RE = re.compile(r"\b[A-Z][a-z]{2,}(?:\s+[A-Z][a-z]{2,})*\b")
 _TOKEN_RE = re.compile(r"[A-Za-z\u0600-\u06FF0-9%]+")
 
 
+_SENTENCE_SPLIT = re.compile(r"(?<=[.!?۔؟\n])")
+
+
 @dataclass(frozen=True)
 class ContentFrame:
     text: str
     negation: bool
+    negated_sentences: tuple[str, ...]
     exceptions: tuple[str, ...]
     quantities: tuple[tuple[str, str | None], ...]
     years: tuple[str, ...]
@@ -51,6 +55,7 @@ class ContentFrame:
     def to_dict(self) -> dict[str, Any]:
         return {
             "negation": self.negation,
+            "negated_sentences": list(self.negated_sentences),
             "exceptions": list(self.exceptions),
             "quantities": [list(item) for item in self.quantities],
             "years": list(self.years),
@@ -82,7 +87,14 @@ def build_content_frame(text: str) -> ContentFrame:
     if not isinstance(text, str):
         raise TypeError("text must be a string")
     low = text.lower()
-    negation = _contains_any_word(low, _NEGATION_EN) or _contains_any_word(low, _NEGATION_AR)
+    # Negation is per-sentence, not one boolean for the whole text: a page may
+    # contain one negated sentence among many affirmative ones.
+    sentences = [s for s in _SENTENCE_SPLIT.split(text) if s.strip()]
+    negated_sentences = tuple(
+        s.strip() for s in sentences
+        if _contains_any_word(s, _NEGATION_EN) or _contains_any_word(s, _NEGATION_AR)
+    )
+    negation = bool(negated_sentences)
     exceptions = _extract_exceptions(text)
     quantities = tuple((m.group(1).replace(" ", "").replace(",", ""), m.group(2)) for m in _NUMBER_RE.finditer(text))
     years = tuple(_YEAR_RE.findall(text))
@@ -90,7 +102,8 @@ def build_content_frame(text: str) -> ContentFrame:
     tokens = _TOKEN_RE.findall(low)
     core = tuple(dict.fromkeys(t for t in tokens if t not in _STOP and t not in _NEGATION_EN and t not in _NEGATION_AR))
     return ContentFrame(
-        text=text, negation=negation, exceptions=exceptions, quantities=quantities,
+        text=text, negation=negation, negated_sentences=negated_sentences,
+        exceptions=exceptions, quantities=quantities,
         years=years, entities=entities, core_tokens=core,
     )
 

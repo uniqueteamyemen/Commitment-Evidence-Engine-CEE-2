@@ -354,8 +354,28 @@ class PDFExtractor:
                 status=ExtractionStatus.PARTIAL if collector.segments else ExtractionStatus.UNREADABLE,
                 failure_code="OCR_REQUIRED",
             )
+        # Wire the deterministic reference-list parser into the PDF path so the
+        # numbered "Works cited" entries are part of the extraction output.
+        reference_entries: list[dict[str, Any]] = []
+        try:
+            from .reference_list import extract_reference_entries_from_segments
+            page_text_segments = [
+                segment for segment in collector.segments
+                if segment.kind == "pdf_page_text"
+            ]
+            reference_entries = extract_reference_entries_from_segments(page_text_segments)
+        except Exception as exc:
+            warnings.append({
+                "code": "REFERENCE_LIST_PARSE_ERROR",
+                "detail": type(exc).__name__,
+            })
         return AdapterOutput(
-            metadata={"page_count": page_count, "table_extraction": "pdfplumber"},
+            metadata={
+                "page_count": page_count,
+                "table_extraction": "pdfplumber",
+                "reference_count": len(reference_entries),
+                "reference_entries": reference_entries,
+            },
             warnings=tuple(warnings),
         )
 
@@ -777,6 +797,9 @@ class HTMLExtractor:
             if collector.truncated:
                 break
 
+        # A page that loads (200) but yields no meaningful text after removing
+        # script/style/nav/footer is a JS-rendered SPA, not readable source text.
+        empty_js_spa = not title and headings == 0 and text_blocks == 0 and tables == 0 and links == 0
         return AdapterOutput(metadata={
             "title": title,
             "canonical_url": canonical_url,
@@ -784,6 +807,7 @@ class HTMLExtractor:
             "text_block_count": text_blocks,
             "table_count": tables,
             "link_count": links,
+            "empty_js_spa": empty_js_spa,
             "original_encoding": getattr(soup, "original_encoding", None),
         })
 
