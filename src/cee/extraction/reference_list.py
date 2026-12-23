@@ -12,7 +12,9 @@ from __future__ import annotations
 import re
 from typing import Any
 
-_ENTRY_START = re.compile(r"(?m)^\s*(\d{1,3})\.\s+")
+# A leading comma (",13.") can be glued to the previous entry's trailing URL
+# wrap; allow it so the glued entry number still starts a new reference.
+_ENTRY_START = re.compile(r"(?m)^\s*,?(\d{1,3})\.\s+")
 _URL_START = re.compile(r"https?://")
 
 # Conservative reference-section headings; the parser only runs after one of
