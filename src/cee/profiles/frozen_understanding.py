@@ -633,7 +633,9 @@ def evaluate_frozen_understanding(
         "claim_artifact": {
             "artifact_sha256": claim_artifact["artifact_sha256"],
             "model": claim_artifact["model"],
+            "provider_model_label": claim_artifact.get("provider_model_label"),
             "model_version": claim_artifact["model_version"],
+            "prompt_sha256": claim_artifact.get("prompt_sha256"),
             "instructions": claim_artifact["instructions"],
             "created_at": claim_artifact["created_at"],
             "input_sha256": claim_artifact["input_sha256"],
@@ -641,7 +643,9 @@ def evaluate_frozen_understanding(
         "source_artifact": {
             "artifact_sha256": source_artifact["artifact_sha256"],
             "model": source_artifact["model"],
+            "provider_model_label": source_artifact.get("provider_model_label"),
             "model_version": source_artifact["model_version"],
+            "prompt_sha256": source_artifact.get("prompt_sha256"),
             "instructions": source_artifact["instructions"],
             "created_at": source_artifact["created_at"],
             "input_sha256": source_artifact["input_sha256"],
