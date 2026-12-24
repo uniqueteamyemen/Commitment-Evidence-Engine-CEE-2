@@ -15,6 +15,7 @@ from cee.platform import (
     validate_assessment,
 )
 from cee.profiles.commitment import assess_commitment
+from cee.profiles.frozen_understanding import seal_understanding_artifact
 from cee.profiles.research import (
     assess_research_claim_source,
     lexical_match,
@@ -318,6 +319,43 @@ class ResearchMatcherTests(unittest.TestCase):
     def test_empty_claim_is_rejected(self):
         with self.assertRaises(ValueError):
             lexical_match(" ", "some source text")
+
+    def test_frozen_understanding_is_embedded_in_official_result_payload(self):
+        import hashlib
+        fields = (
+            "entity", "relation_direction", "quantity_unit", "time",
+            "negation", "exception", "scope", "causality",
+        )
+        representation = {field: {"values": []} for field in fields}
+        claim_text = "Study reported 420 participants"
+        source_text = "Study reported 420 participants in the cohort."
+        claim_artifact = seal_understanding_artifact(
+            kind="claim", model="deepseek-flash", model_version="test",
+            instructions="claim only", created_at="2026-12-24T17:00:00Z",
+            input_sha256=hashlib.sha256(claim_text.encode("utf-8")).hexdigest(),
+            representation=representation,
+        )
+        source_artifact = seal_understanding_artifact(
+            kind="source", model="deepseek-flash", model_version="test",
+            instructions="source only", created_at="2026-12-24T17:01:00Z",
+            input_sha256=hashlib.sha256(source_text.encode("utf-8")).hexdigest(),
+            representation=representation,
+        )
+        assessment = assess_research_claim_source(
+            assessment_id="assessment:frozen",
+            claim_id="claim:frozen",
+            claim_text=claim_text,
+            source=self.valid_source,
+            source_text=source_text,
+            as_of=AS_OF,
+            evidence_ids=("evidence:1", "evidence:2"),
+            understanding={"claim": claim_artifact, "source": source_artifact},
+        )
+        result = assessment.result_payload["understanding"]
+        self.assertEqual(len(result["field_comparisons"]), 8)
+        self.assertIn("claim_artifact", result)
+        self.assertIn("source_artifact", result)
+        self.assertNotIn("verdict", result)
 
 
 class AssessmentEnvelopeTests(unittest.TestCase):

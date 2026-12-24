@@ -285,6 +285,7 @@ def replay_research_run(manifest_row: Any, result_row: Any) -> dict[str, Any]:
     claim_text = profile_input.get("claim_text")
     source_text = profile_input.get("source_text")
     source_payload = profile_input.get("source_observation")
+    understanding = profile_input.get("understanding")
     as_of = profile_input.get("as_of")
     evidence_ids = output.get("evidence_ids")
     if not isinstance(assessment_id, str) or not assessment_id.strip():
@@ -308,6 +309,7 @@ def replay_research_run(manifest_row: Any, result_row: Any) -> dict[str, Any]:
         source_text=source_text,
         as_of=as_of,
         evidence_ids=tuple(evidence_ids),
+        understanding=understanding,
     )
     replayed_envelope = seal_assessment(replace(
         replayed_envelope,
