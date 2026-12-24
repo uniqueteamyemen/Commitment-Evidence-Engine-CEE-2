@@ -69,6 +69,7 @@ class SegmentCollector:
 
     LOCATOR_TYPES = {
         "pdf_page_text": "pdf_page",
+        "pdf_page_sentence": "pdf_text_span",
         "pdf_table": "pdf_table_region",
         "pdf_citation_link": "pdf_link",
         "heading": "docx_paragraph",
