@@ -32,6 +32,7 @@ UNDERSTANDING_FIELDS = (
 )
 
 VERDICT_MATCH = "match"
+VERDICT_PARTIAL = "partial"
 VERDICT_MISMATCH = "mismatch"
 VERDICT_NOT_FOUND = "not_found"
 VERDICT_UNRESOLVED = "unresolved"
@@ -47,6 +48,7 @@ def seal_understanding_artifact(
     *,
     kind: str,
     model: str,
+    provider_model_label: str | None = None,
     model_version: str,
     instructions: str,
     created_at: str,
@@ -57,8 +59,10 @@ def seal_understanding_artifact(
     """Seal one side's representation: SHA over the body + provenance metadata."""
     if kind not in {"claim", "source"}:
         raise ValueError("understanding kind must be 'claim' or 'source'")
+    label = provider_model_label if provider_model_label is not None else model
     for name, value in (
         ("model", model),
+        ("provider_model_label", label),
         ("model_version", model_version),
         ("instructions", instructions),
         ("created_at", created_at),
@@ -70,8 +74,10 @@ def seal_understanding_artifact(
         "contract": UNDERSTANDING_CONTRACT,
         "kind": kind,
         "model": model,
+        "provider_model_label": label,
         "model_version": model_version,
         "instructions": instructions,
+        "prompt_sha256": hashlib.sha256(instructions.encode("utf-8")).hexdigest(),
         "created_at": created_at,
         "input_sha256": input_sha256,
         "representation": representation,
@@ -99,6 +105,14 @@ def verify_understanding_artifact(
         value = artifact.get(name)
         if not isinstance(value, str) or not value.strip():
             raise ValueError(f"{kind} understanding artifact is missing {name}")
+    provider_label = artifact.get("provider_model_label")
+    if provider_label is not None and (not isinstance(provider_label, str) or not provider_label.strip()):
+        raise ValueError(f"{kind} understanding artifact has an empty provider_model_label")
+    prompt_sha = artifact.get("prompt_sha256")
+    if prompt_sha is not None and prompt_sha != hashlib.sha256(
+        artifact["instructions"].encode("utf-8")
+    ).hexdigest():
+        raise ValueError(f"{kind} understanding prompt_sha256 does not match its instructions")
     if artifact.get("input_sha256") != input_sha256:
         raise ValueError(
             f"{kind} understanding input_sha256 does not match the supplied {kind} text"
@@ -131,75 +145,134 @@ def _words(value: Any) -> set[str]:
     return set(_WORD_RE.findall(_fold(value)))
 
 
+_ENTITY_RANK = {"none": 0, "unresolved": 1, "partial": 2, "full": 3}
+
+
+def _phrase_match_status(claim_phrase: Any, source_phrase: Any) -> tuple[str, float, list[str], list[str]]:
+    """How completely one source phrase covers one claim phrase.
+
+    Returns (status, coverage, shared, missing):
+      full       - normalized equality, or every claim word is in the source phrase;
+      partial    - >=2 shared content words but not all claim words;
+      unresolved - only one shared word (e.g. 'ach') without covering the phrase;
+      none       - no shared word.
+    """
+    claim_text = _fold(claim_phrase)
+    source_text = _fold(source_phrase)
+    if not claim_text or not source_text:
+        return "none", 0.0, [], []
+    claim_words = _words(claim_phrase)
+    source_words = _words(source_phrase)
+    if not claim_words:
+        if claim_text in source_text:
+            return "full", 1.0, [], []
+        return "none", 0.0, [], []
+    if claim_text == source_text or claim_words <= source_words:
+        return "full", 1.0, sorted(claim_words), []
+    shared = sorted(claim_words & source_words)
+    missing = sorted(claim_words - source_words)
+    if not shared:
+        return "none", 0.0, [], missing
+    coverage = len(shared) / len(claim_words)
+    if len(shared) == 1:
+        return "unresolved", coverage, shared, missing
+    return "partial", coverage, shared, missing
+
+
 def _compare_entity(claim_values: list[Any], source_values: list[Any]) -> tuple[str, str]:
-    """Any normalized exact/containment or shared-word match between entity lists."""
+    """Grade every claim entity against source entities: full, partial, or unresolved."""
     if not claim_values and not source_values:
         return VERDICT_NOT_FOUND, "both representations list no entity values"
     if not claim_values or not source_values:
         return VERDICT_NOT_FOUND, f"entity missing on one side: claim={claim_values!r}, source={source_values!r}"
-    matched: list[str] = []
+    statuses: list[str] = []
+    basis_parts: list[str] = []
     for claim_value in claim_values:
+        best = ("none", 0.0, [], [], None)
         for source_value in source_values:
-            left, right = _fold(claim_value), _fold(source_value)
-            if left == right:
-                matched.append(f"claim entity {claim_value!r} == source entity {source_value!r} (exact, casefold)")
-            elif left in right or right in left:
-                matched.append(f"claim entity {claim_value!r} is contained in / contains source entity {source_value!r}")
-            elif _words(claim_value) & _words(source_value):
-                shared = sorted(_words(claim_value) & _words(source_value))
-                matched.append(
-                    f"claim entity {claim_value!r} shares tokens {shared!r} with source entity {source_value!r}"
-                )
-    if matched:
-        return VERDICT_MATCH, "; ".join(dict.fromkeys(matched))
-    return VERDICT_MISMATCH, (
-        f"no normalized overlap between claim entities {claim_values!r} and source entities {source_values!r}"
-    )
+            status, coverage, shared, missing = _phrase_match_status(claim_value, source_value)
+            if (_ENTITY_RANK[status], coverage) > (_ENTITY_RANK[best[0]], best[1]):
+                best = (status, coverage, shared, missing, source_value)
+        status, coverage, shared, missing, source_value = best
+        statuses.append(status)
+        if status == "full":
+            why = "exact" if _fold(claim_value) == _fold(source_value) else "all claim words contained in source"
+            basis_parts.append(
+                f"claim entity {claim_value!r} -> full ({why}) vs source entity {source_value!r}; coverage 1.00"
+            )
+        else:
+            basis_parts.append(
+                f"claim entity {claim_value!r} -> {status} vs best source entity {source_value!r}; "
+                f"coverage {coverage:.2f}; shared {shared!r}; missing {missing!r}"
+            )
+    if all(status == "full" for status in statuses):
+        return VERDICT_MATCH, "; ".join(basis_parts)
+    if any(status in {"full", "partial"} for status in statuses):
+        return VERDICT_PARTIAL, "; ".join(basis_parts)
+    if any(status == "unresolved" for status in statuses):
+        return VERDICT_UNRESOLVED, "; ".join(basis_parts)
+    return VERDICT_MISMATCH, "; ".join(basis_parts)
 
 
 def _compare_relation_direction(claim_values: list[Any], source_values: list[Any]) -> tuple[str, str]:
-    """Match when direction, subject word overlap, and object word overlap all agree."""
+    """Direction must agree; claim subject+object words must be covered by source for match."""
     if not claim_values and not source_values:
         return VERDICT_NOT_FOUND, "both representations list no relation/direction"
     if not claim_values or not source_values:
         return VERDICT_NOT_FOUND, f"relation missing on one side: claim={claim_values!r}, source={source_values!r}"
-    claim_directions = sorted({
-        _fold(item.get("direction")) for item in claim_values
-        if isinstance(item, dict) and _fold(item.get("direction"))
-    })
-    source_directions = sorted({
-        _fold(item.get("direction")) for item in source_values
-        if isinstance(item, dict) and _fold(item.get("direction"))
-    })
-    matched: list[str] = []
+    candidates: list[tuple[str, float, str]] = []
     for claim_item in claim_values:
         if not isinstance(claim_item, dict):
             continue
+        c_dir = _fold(claim_item.get("direction"))
         for source_item in source_values:
             if not isinstance(source_item, dict):
                 continue
-            c_dir = _fold(claim_item.get("direction"))
             s_dir = _fold(source_item.get("direction"))
-            if not c_dir or c_dir != s_dir:
+            if not c_dir or not s_dir:
                 continue
-            subject_shared = _words(claim_item.get("subject")) & _words(source_item.get("subject"))
-            object_shared = _words(claim_item.get("object")) & _words(source_item.get("object"))
-            if not subject_shared or not object_shared:
+            if c_dir != s_dir:
+                candidates.append((
+                    "mismatch", 0.0, f"direction differs: claim {c_dir!r} vs source {s_dir!r}",
+                ))
                 continue
-            matched.append(
-                f"direction {c_dir!r} == {s_dir!r}; subject overlap {sorted(subject_shared)!r}; "
-                f"object overlap {sorted(object_shared)!r}; claim relation {claim_item.get('relation')!r}, "
-                f"source relation {source_item.get('relation')!r}"
-            )
-    if matched:
-        return VERDICT_MATCH, "; ".join(dict.fromkeys(matched))
-    if claim_directions and source_directions and set(claim_directions) != set(source_directions):
-        return VERDICT_MISMATCH, (
-            f"direction differs: claim {claim_directions!r} vs source {source_directions!r}"
+            claim_words = _words(claim_item.get("subject")) | _words(claim_item.get("object"))
+            source_words = _words(source_item.get("subject")) | _words(source_item.get("object"))
+            if not claim_words:
+                candidates.append(("unresolved", 0.0, "claim relation has no subject/object words to compare"))
+                continue
+            shared = sorted(claim_words & source_words)
+            missing = sorted(claim_words - source_words)
+            coverage = len(shared) / len(claim_words)
+            if shared and coverage == 1.0:
+                status = "match"
+            elif len(shared) >= 2:
+                status = "partial"
+            elif len(shared) == 1:
+                status = "unresolved"
+            else:
+                status = "unresolved"
+            candidates.append((
+                status,
+                coverage,
+                f"direction {c_dir!r} == {s_dir!r}; subject+object word coverage "
+                f"{len(shared)}/{len(claim_words)}={coverage:.2f}; shared {shared!r}; missing {missing!r}; "
+                f"claim relation {claim_item.get('relation')!r}, source relation {source_item.get('relation')!r}",
+            ))
+    if not candidates:
+        return VERDICT_UNRESOLVED, (
+            f"no comparable relation pair: claim={claim_values!r}, source={source_values!r}"
         )
-    return VERDICT_UNRESOLVED, (
-        f"no relation pair agreed on direction+subject+object: claim={claim_values!r}, source={source_values!r}"
-    )
+    rank = {"match": 4, "partial": 3, "unresolved": 2, "mismatch": 1}
+    best_status = max(candidates, key=lambda item: (rank[item[0]], item[1]))[0]
+    details = [detail for status, _coverage, detail in candidates if status == best_status]
+    verdict = {
+        "match": VERDICT_MATCH,
+        "partial": VERDICT_PARTIAL,
+        "unresolved": VERDICT_UNRESOLVED,
+        "mismatch": VERDICT_MISMATCH,
+    }[best_status]
+    return verdict, "; ".join(dict.fromkeys(details))
 
 
 def _decimal(value: Any) -> Decimal | None:
@@ -214,13 +287,34 @@ def _unit(value: Any) -> str:
     return "%" if folded in {"%", "٪", "percent"} else folded
 
 
+_QUALIFIER_GROUPS = {
+    "upper_bound": ("up to", "at most", "as much as", "no more than", "maximum", "max"),
+    "lower_bound": ("at least", "minimum", "min", "no less than"),
+    "approximate": ("about", "approximately", "around", "roughly"),
+    "exact": ("exactly", "exact"),
+}
+
+
+def _qualifier_class(value: Any) -> str | None:
+    if value is None:
+        return None
+    text = _fold(value)
+    if text in {"", "none", "null"}:
+        return None
+    for name, phrases in _QUALIFIER_GROUPS.items():
+        if text in phrases:
+            return name
+    return f"other:{text}"
+
+
 def _compare_quantity_unit(claim_values: list[Any], source_values: list[Any]) -> tuple[str, str]:
-    """Match when every claim quantity has an equal numeric value + unit in the source."""
+    """Equal numeric value+unit, then compare qualifiers (match/partial/unresolved)."""
     if not claim_values and not source_values:
         return VERDICT_NOT_FOUND, "both representations list no quantity+unit"
     if not claim_values or not source_values:
         return VERDICT_NOT_FOUND, f"quantity missing on one side: claim={claim_values!r}, source={source_values!r}"
-    matches: list[str] = []
+    statuses: list[str] = []
+    basis_parts: list[str] = []
     unmatched: list[Any] = []
     for claim_item in claim_values:
         if not isinstance(claim_item, dict):
@@ -228,7 +322,7 @@ def _compare_quantity_unit(claim_values: list[Any], source_values: list[Any]) ->
             continue
         claim_number = _decimal(claim_item.get("value"))
         claim_unit = _unit(claim_item.get("unit"))
-        found = False
+        matched_source = None
         for source_item in source_values:
             if not isinstance(source_item, dict):
                 continue
@@ -237,21 +331,50 @@ def _compare_quantity_unit(claim_values: list[Any], source_values: list[Any]) ->
                 and claim_number == _decimal(source_item.get("value"))
                 and claim_unit == _unit(source_item.get("unit"))
             ):
-                matches.append(
-                    f"claim {claim_item.get('value')} {claim_item.get('unit')} (qualifier {claim_item.get('qualifier')!r}) "
-                    f"== source {source_item.get('value')} {source_item.get('unit')} (qualifier {source_item.get('qualifier')!r})"
-                )
-                found = True
+                matched_source = source_item
                 break
-        if not found:
+        if matched_source is None:
             unmatched.append(claim_item)
-    if matches and not unmatched:
-        return VERDICT_MATCH, "; ".join(matches)
-    if matches and unmatched:
-        return VERDICT_UNRESOLVED, f"only some claim quantities matched: matched={matches!r}; unmatched={unmatched!r}"
-    return VERDICT_MISMATCH, (
-        f"no claim quantity equals a source quantity: claim={claim_values!r}, source={source_values!r}"
-    )
+            continue
+        claim_qualifier = claim_item.get("qualifier")
+        source_qualifier = matched_source.get("qualifier")
+        claim_qualifier_text = _fold(claim_qualifier) if claim_qualifier is not None else ""
+        source_qualifier_text = _fold(source_qualifier) if source_qualifier is not None else ""
+        claim_class = _qualifier_class(claim_qualifier)
+        source_class = _qualifier_class(source_qualifier)
+        base = (
+            f"claim {claim_item.get('value')} {claim_item.get('unit')} (qualifier {claim_qualifier!r}) vs "
+            f"source {matched_source.get('value')} {matched_source.get('unit')} (qualifier {source_qualifier!r})"
+        )
+        if claim_class is None or source_class is None:
+            statuses.append("unresolved")
+            basis_parts.append(f"{base}: measure matches but qualifier missing on one side -> unresolved")
+        elif claim_qualifier_text == source_qualifier_text:
+            statuses.append("match")
+            basis_parts.append(f"{base}: qualifier equal")
+        elif claim_class == source_class:
+            statuses.append("match")
+            basis_parts.append(
+                f"{base}: measure matches; qualifiers semantically compatible ({claim_class}); caveat: wording differs"
+            )
+        else:
+            statuses.append("partial")
+            basis_parts.append(
+                f"{base}: measure matches but qualifier differs ({claim_class} vs {source_class}) -> partial"
+            )
+    if not statuses and unmatched:
+        return VERDICT_MISMATCH, (
+            f"no claim quantity equals a source quantity: claim={claim_values!r}, source={source_values!r}"
+        )
+    rank = {"match": 4, "partial": 3, "unresolved": 2}
+    worst = min(statuses, key=lambda status: rank[status])
+    if unmatched:
+        unmatched_text = "unmatched claim quantities: " + repr(unmatched)
+        if worst == "match":
+            worst = "partial"
+        basis_parts.append(unmatched_text)
+    verdict = {"match": VERDICT_MATCH, "partial": VERDICT_PARTIAL, "unresolved": VERDICT_UNRESOLVED}[worst]
+    return verdict, "; ".join(basis_parts)
 
 
 def _compare_time(claim_values: list[Any], source_values: list[Any]) -> tuple[str, str]:
@@ -316,26 +439,52 @@ def _compare_exception(claim_values: list[Any], source_values: list[Any]) -> tup
 
 
 def _compare_scope(claim_values: list[Any], source_values: list[Any]) -> tuple[str, str]:
-    """Scope values match on normalized equality/containment or shared words."""
+    """Grade each claim scope against source scopes: full, partial, or unresolved."""
     if not claim_values and not source_values:
         return VERDICT_NOT_FOUND, "no scope value in either representation"
     if not claim_values or not source_values:
         return VERDICT_NOT_FOUND, f"scope missing on one side: claim={claim_values!r}, source={source_values!r}"
+    statuses: list[str] = []
+    basis_parts: list[str] = []
     for claim_value in claim_values:
+        best = ("none", 0.0, [], [], None)
         for source_value in source_values:
-            left, right = _fold(claim_value), _fold(source_value)
-            if left == right or left in right or right in left:
-                return VERDICT_MATCH, f"claim scope {claim_value!r} == source scope {source_value!r}"
-            shared = _words(claim_value) & _words(source_value)
-            if shared:
-                return VERDICT_MATCH, (
-                    f"claim scope {claim_value!r} shares tokens {sorted(shared)!r} with source scope {source_value!r}"
-                )
-    return VERDICT_MISMATCH, f"scope differs: claim={claim_values!r}, source={source_values!r}"
+            status, coverage, shared, missing = _phrase_match_status(claim_value, source_value)
+            if (_ENTITY_RANK[status], coverage) > (_ENTITY_RANK[best[0]], best[1]):
+                best = (status, coverage, shared, missing, source_value)
+        status, coverage, shared, missing, source_value = best
+        statuses.append(status)
+        basis_parts.append(
+            f"claim scope {claim_value!r} -> {status} vs source scope {source_value!r}; "
+            f"coverage {coverage:.2f}; shared {shared!r}; missing {missing!r}"
+        )
+    if all(status == "full" for status in statuses):
+        return VERDICT_MATCH, "; ".join(basis_parts)
+    if any(status in {"full", "partial"} for status in statuses):
+        return VERDICT_PARTIAL, "; ".join(basis_parts)
+    if any(status == "unresolved" for status in statuses):
+        return VERDICT_UNRESOLVED, "; ".join(basis_parts)
+    return VERDICT_MISMATCH, "; ".join(basis_parts)
+
+
+_MECH_STOP = frozenset({
+    "the", "a", "an", "and", "or", "of", "in", "on", "to", "for", "with", "by",
+    "before", "after", "through", "via", "that", "this", "those", "these",
+    "their", "its", "it", "at", "as", "from", "is", "are", "was", "were", "be",
+    "been", "being", "into", "over", "under", "while", "when", "which", "who",
+    "whom", "whose", "not", "no", "but", "if", "then", "than", "so", "such",
+    "في", "من", "على", "إلى", "عن", "أن", "إن", "و", "ثم", "أو", "كل", "ما",
+    "بين", "حتى", "قد", "عبر", "قبل", "بعد", "خلال", "عند", "لدى", "هذه", "هذا",
+    "التي", "الذي",
+})
+
+
+def _mechanism_words(value: Any) -> set[str]:
+    return {word for word in _words(value) if word not in _MECH_STOP}
 
 
 def _compare_causality(claim_values: list[Any], source_values: list[Any]) -> tuple[str, str]:
-    """Compare causality type sets (causal/associational/etc); unknown -> unresolved."""
+    """Type must agree; mechanism is graded by content-word overlap (not auto-match)."""
     if not claim_values and not source_values:
         return VERDICT_NOT_FOUND, "no causality value in either representation"
     claim_types = sorted({
@@ -350,9 +499,47 @@ def _compare_causality(claim_values: list[Any], source_values: list[Any]) -> tup
         return VERDICT_UNRESOLVED, (
             f"causality type missing on one side: claim={claim_types!r}, source={source_types!r}"
         )
-    if claim_types == source_types:
-        return VERDICT_MATCH, f"causality type {claim_types!r} == {source_types!r}"
-    return VERDICT_MISMATCH, f"causality type claim={claim_types!r} vs source={source_types!r}"
+    if claim_types != source_types:
+        return VERDICT_MISMATCH, f"causality type claim={claim_types!r} vs source={source_types!r}"
+    claim_mechanisms = [
+        str(item.get("mechanism")) for item in claim_values
+        if isinstance(item, dict) and item.get("mechanism") not in (None, "")
+    ]
+    source_mechanisms = [
+        str(item.get("mechanism")) for item in source_values
+        if isinstance(item, dict) and item.get("mechanism") not in (None, "")
+    ]
+    if not claim_mechanisms or not source_mechanisms:
+        return VERDICT_UNRESOLVED, (
+            f"causality type matches {claim_types!r} but mechanism missing on at least one side "
+            f"(claim={claim_mechanisms!r}, source={source_mechanisms!r})"
+        )
+    best: tuple[str, float, str] | None = None
+    rank = {"match": 3, "partial": 2, "unresolved": 1}
+    for claim_mechanism in claim_mechanisms:
+        claim_words = _mechanism_words(claim_mechanism)
+        for source_mechanism in source_mechanisms:
+            source_words = _mechanism_words(source_mechanism)
+            shared = sorted(claim_words & source_words)
+            missing = sorted(claim_words - source_words)
+            coverage = len(shared) / len(claim_words) if claim_words else 0.0
+            if shared and coverage == 1.0:
+                status = "match"
+            elif shared:
+                status = "partial"
+            else:
+                status = "unresolved"
+            detail = (
+                f"type {claim_types!r} == {source_types!r}; mechanism content-word coverage "
+                f"{len(shared)}/{len(claim_words)}={coverage:.2f}; shared {shared!r}; missing {missing!r}; "
+                f"claim mechanism {claim_mechanism!r}; source mechanism {source_mechanism!r}"
+            )
+            if best is None or (rank[status], coverage) > (rank[best[0]], best[1]):
+                best = (status, coverage, detail)
+    assert best is not None
+    status, _coverage, detail = best
+    verdict = {"match": VERDICT_MATCH, "partial": VERDICT_PARTIAL, "unresolved": VERDICT_UNRESOLVED}[status]
+    return verdict, detail
 
 
 _COMPARATORS = {

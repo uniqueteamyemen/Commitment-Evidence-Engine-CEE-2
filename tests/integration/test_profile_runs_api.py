@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import tempfile
@@ -446,6 +447,32 @@ class CommitmentProfileRunIntegrationTests(unittest.TestCase):
         source_text = (
             "Study reported 420 participants in the cohort and included three hospitals."
         )
+        from cee.profiles.frozen_understanding import seal_understanding_artifact
+
+        def _understanding_rep(**overrides):
+            base = {field: {"values": []} for field in (
+                "entity", "relation_direction", "quantity_unit", "time",
+                "negation", "exception", "scope", "causality",
+            )}
+            base.update(overrides)
+            return base
+
+        understanding = {
+            "claim": seal_understanding_artifact(
+                kind="claim", model="deepseek-flash", provider_model_label="deepseek-flash",
+                model_version="unavailable", instructions="claim phase (test)",
+                created_at="2026-12-24T17:00:00Z",
+                input_sha256=hashlib.sha256(claim_text.encode("utf-8")).hexdigest(),
+                representation=_understanding_rep(entity={"values": ["Study reported", "cohort participants"]}),
+            ),
+            "source": seal_understanding_artifact(
+                kind="source", model="deepseek-flash", provider_model_label="deepseek-flash",
+                model_version="unavailable", instructions="source phase (test)",
+                created_at="2026-12-24T17:01:00Z",
+                input_sha256=hashlib.sha256(source_text.encode("utf-8")).hexdigest(),
+                representation=_understanding_rep(entity={"values": ["Study reported", "cohort"]}),
+            ),
+        }
         claim_input = self.upload_json(case_id, "claim.json", {"claim": claim_text})
         claim_extraction, claim_segments = self.extract(case_id, claim_input["input_id"])
         claim_segment = next(
@@ -482,6 +509,7 @@ class CommitmentProfileRunIntegrationTests(unittest.TestCase):
             "input": {
                 "claim_evidence_id": claim_evidence_id,
                 "source_evidence_id": source_evidence["evidence_id"],
+                "understanding": understanding,
             },
         }
         pending = self.client.post(f"/cases/{case_id}/profile-runs", json=request_body)
@@ -532,6 +560,22 @@ class CommitmentProfileRunIntegrationTests(unittest.TestCase):
         self.assertIs(result_payload["negation_agrees"], True)
         self.assertGreaterEqual(len(result_payload["negation_pairs"]), 1)
         self.assertIsNone(result_payload["citation_marker"])
+        understanding_result = result_payload.get("understanding")
+        self.assertIsInstance(understanding_result, dict)
+        verdicts = {
+            item["field"]: item["verdict"]
+            for item in understanding_result["field_comparisons"]
+        }
+        self.assertEqual(len(verdicts), 8)
+        self.assertEqual(verdicts["entity"], "partial")
+        self.assertIn("not_found", verdicts.values())
+        self.assertIn("unresolved", verdicts.values())
+        self.assertEqual(
+            understanding_result["claim_artifact"]["prompt_sha256"],
+            hashlib.sha256(understanding["claim"]["instructions"].encode("utf-8")).hexdigest(),
+        )
+        self.assertEqual(understanding_result["claim_artifact"]["provider_model_label"], "deepseek-flash")
+        self.assertEqual(understanding_result["claim_artifact"]["model_version"], "unavailable")
         self.assertEqual(
             set(created["result"]["evidence_ids"]),
             {claim_evidence_id, source_evidence["evidence_id"]},
