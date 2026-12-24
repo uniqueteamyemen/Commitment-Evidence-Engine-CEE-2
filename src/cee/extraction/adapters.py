@@ -150,9 +150,11 @@ def _pdf_sentence_spans(text: str) -> list[tuple[int, int]]:
     """Return ``(start, end)`` character spans of sentences in a page text.
 
     Line wraps are soft whitespace; hard boundaries are a blank line, a bullet
-    (●), a numbered heading (``4. ``), or ``.!?؟۔`` followed by whitespace.
-    ``؛`` and digits after a period (citation markers like ``الخصم.4``) do not
-    split. Spans index the normalized page text exactly.
+    (●), a numbered heading (``4. ``), ``.!?؟۔`` followed by whitespace, or the
+    end of an attached citation marker (letter ``.`` digit followed by
+    whitespace/end, e.g. ``الموزعة.3``) so the marker stays with its sentence.
+    ``؛`` and digits after a period otherwise do not split. Spans index the
+    normalized page text exactly.
     """
     if not text.strip():
         return []
@@ -186,6 +188,20 @@ def _pdf_sentence_spans(text: str) -> list[tuple[int, int]]:
                 j += 1
                 continue
             if ch in ".!?؟۔":
+                nxt = text[j + 1] if j + 1 < n else ""
+                if nxt == "" or nxt.isspace():
+                    end = j + 1
+                    j += 1
+                    break
+            if (
+                ch.isdigit()
+                and j >= 2
+                and text[j - 1] == "."
+                and text[j - 2].isalpha()
+            ):
+                # End of an attached citation marker such as الخصم.4 / word.3:
+                # close the sentence after the digit so the marker stays with
+                # the sentence it cites.
                 nxt = text[j + 1] if j + 1 < n else ""
                 if nxt == "" or nxt.isspace():
                     end = j + 1
