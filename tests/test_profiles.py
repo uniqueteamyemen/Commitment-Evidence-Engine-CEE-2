@@ -174,15 +174,39 @@ class ResearchMatcherTests(unittest.TestCase):
         )
         self.assertEqual(result.match_status, "partial_alignment")
 
-    def test_cross_lingual_bridge_matches_latin_tokens_in_arabic_claim(self):
+    def test_cross_lingual_match_reports_anchors_only_not_lexical_alignment(self):
         result = lexical_match(
             "تستخدم مؤسسات Plaid Signal للحد من ارتجاعات ACH بنسبة 50",
             "Plaid Signal reduces ACH returns by 50",
             stop_words=(),
         )
-        self.assertEqual(result["lexical_coverage_permille"], 1000)
-        self.assertIn("plaid", result["matched_tokens"])
-        self.assertIn("ach", result["matched_tokens"])
+        self.assertEqual(result["coverage_basis"], "anchors_only")
+        self.assertIsNone(result["lexical_coverage_permille"])
+        self.assertEqual(result["anchors_total"], 4)
+        self.assertEqual(result["anchor_coverage_permille"], 1000)
+        self.assertEqual(result["anchors_matched"], ["50", "ach", "plaid", "signal"])
+
+    def test_cross_lingual_review_is_anchors_only_status(self):
+        result = review_claim_source(
+            claim_id="claim:xl",
+            claim_text="تستخدم مؤسسات Plaid Signal للحد من ارتجاعات ACH بنسبة 50",
+            source=self.valid_source,
+            source_text="Plaid Signal reduces ACH returns by 50",
+        )
+        self.assertEqual(result.match_status, "anchors_only")
+        self.assertIsNone(result.lexical_coverage_permille)
+        self.assertEqual(result.anchor_coverage_permille, 1000)
+        self.assertEqual(result.anchors_total, 4)
+
+    def test_same_language_still_uses_lexical_alignment(self):
+        result = review_claim_source(
+            claim_id="claim:en",
+            claim_text="Plaid Signal reduces ACH returns by 50",
+            source=self.valid_source,
+            source_text="Plaid Signal reduces ACH returns by 50",
+        )
+        self.assertEqual(result.match_status, "lexically_aligned")
+        self.assertEqual(result.coverage_basis, "lexical")
 
     def test_empty_source_returns_no_percentage(self):
         source = SourceObservation(

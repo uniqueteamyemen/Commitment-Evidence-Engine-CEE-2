@@ -59,6 +59,11 @@ class ClaimSourceMatch:
     missing_numeric_anchors: tuple[str, ...]
     phrase_anchor: str | None
     assessment_boundary: str = "lexical_alignment_only_not_entailment"
+    coverage_basis: str = "lexical"
+    anchor_coverage_permille: int | None = None
+    anchors_matched: tuple[str, ...] = ()
+    anchors_missing: tuple[str, ...] = ()
+    anchors_total: int | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -75,6 +80,11 @@ class ClaimSourceMatch:
             "missing_numeric_anchors": list(self.missing_numeric_anchors),
             "phrase_anchor": self.phrase_anchor,
             "assessment_boundary": self.assessment_boundary,
+            "coverage_basis": self.coverage_basis,
+            "anchor_coverage_permille": self.anchor_coverage_permille,
+            "anchors_matched": list(self.anchors_matched),
+            "anchors_missing": list(self.anchors_missing),
+            "anchors_total": self.anchors_total,
         }
 
 
@@ -87,21 +97,10 @@ def tokenize(text: str, stop_words: Iterable[str] = DEFAULT_STOP_WORDS) -> froze
 
 
 _ARABIC_SCRIPT = re.compile(r"[\u0600-\u06ff]")
-_ARABIC_TOKEN = re.compile(r"^[\u0600-\u06ff0-9]+$")
 
 
 def _has_arabic(text: str) -> bool:
     return bool(_ARABIC_SCRIPT.search(text))
-
-
-def _cross_lingual_bridgeable(required: frozenset[str]) -> frozenset[str]:
-    """Keep only script-neutral tokens (Latin + numeric) for cross-lingual match.
-
-    Arabic words cannot appear verbatim in an English source, so they are not
-    required when the claim and source use different scripts. Latin acronyms
-    (ACH, AIT), brand names (Plaid Signal), and numbers stay required.
-    """
-    return frozenset(t for t in required if not _ARABIC_TOKEN.fullmatch(t))
 
 
 def lexical_match(
@@ -117,14 +116,9 @@ def lexical_match(
         raise ValueError("source_text must be non-empty")
 
     stop_words = tuple(stop_words)
-    required = tokenize(claim_text, stop_words)
+    claim_tokens = tokenize(claim_text, stop_words)
     present = tokenize(source_text, stop_words)
-    if _has_arabic(claim_text) != _has_arabic(source_text):
-        # Cross-lingual bridge: only Latin + numeric tokens can match.
-        required = _cross_lingual_bridgeable(required)
-    matched = sorted(required & present)
-    missing = sorted(required - present)
-    score_permille = ((len(matched) * 1000 + len(required) // 2) // len(required)) if required else 0
+    cross_lingual = _has_arabic(claim_text) != _has_arabic(source_text)
 
     numeric_anchors = sorted(set(NUMBER_PATTERN.findall(claim_text)))
     source_numbers = set(NUMBER_PATTERN.findall(source_text))
@@ -143,7 +137,37 @@ def lexical_match(
         if phrase_anchor:
             break
 
+    if cross_lingual:
+        # Arabic words cannot be compared token-for-token with an English
+        # source, so Arabic content coverage is NOT measured. Only
+        # script-neutral anchors (Latin acronyms/brand names and numbers) are
+        # checked. This must never be reported as lexical content alignment.
+        anchors = frozenset(t for t in claim_tokens if not _ARABIC_SCRIPT.search(t))
+        matched_anchors = sorted(anchors & present)
+        missing_anchors = sorted(anchors - present)
+        anchor_permille = (
+            (len(matched_anchors) * 1000 + len(anchors) // 2) // len(anchors)
+            if anchors else 0
+        )
+        return {
+            "coverage_basis": "anchors_only",
+            "lexical_coverage_permille": None,
+            "anchor_coverage_permille": anchor_permille,
+            "anchors_total": len(anchors),
+            "anchors_matched": matched_anchors[:30],
+            "anchors_missing": missing_anchors[:30],
+            "matched_tokens": matched_anchors[:30],
+            "missing_tokens": missing_anchors[:30],
+            "missing_numeric_anchors": missing_numbers,
+            "phrase_anchor": phrase_anchor or None,
+        }
+
+    required = claim_tokens
+    matched = sorted(required & present)
+    missing = sorted(required - present)
+    score_permille = ((len(matched) * 1000 + len(required) // 2) // len(required)) if required else 0
     return {
+        "coverage_basis": "lexical",
         "lexical_coverage_permille": score_permille,
         "matched_tokens": matched[:30],
         "missing_tokens": missing[:30],
@@ -176,6 +200,7 @@ def review_claim_source(
             claim_id, source.source_id, source.outcome.value, source.outcome.value,
             None, (), tuple(sorted(tokenize(claim_text, stop_words))),
             tuple(sorted(set(NUMBER_PATTERN.findall(claim_text)))), None,
+            coverage_basis="not_available",
         )
 
     if source.outcome == SourceOutcome.EMPTY:
@@ -185,15 +210,20 @@ def review_claim_source(
             claim_id, source.source_id, source.outcome.value, "source_empty",
             None, (), tuple(sorted(tokenize(claim_text, stop_words))),
             tuple(sorted(set(NUMBER_PATTERN.findall(claim_text)))), None,
+            coverage_basis="not_available",
         )
 
     if not text.strip():
         raise ValueError("source_valid/source_partial requires non-empty source_text")
 
     matched = lexical_match(claim_text, text, stop_words=stop_words)
-    match_status = "source_partial" if source.outcome == SourceOutcome.PARTIAL else _match_status(
-        matched["lexical_coverage_permille"]
-    )
+    if source.outcome == SourceOutcome.PARTIAL:
+        match_status = "source_partial"
+    elif matched["coverage_basis"] == "anchors_only":
+        # Cross-lingual: only Latin/numeric anchors were compared, not content.
+        match_status = "anchors_only"
+    else:
+        match_status = _match_status(matched["lexical_coverage_permille"])
     return ClaimSourceMatch(
         claim_id=claim_id,
         source_id=source.source_id,
@@ -204,6 +234,11 @@ def review_claim_source(
         missing_tokens=tuple(matched["missing_tokens"]),
         missing_numeric_anchors=tuple(matched["missing_numeric_anchors"]),
         phrase_anchor=matched["phrase_anchor"],
+        coverage_basis=matched["coverage_basis"],
+        anchor_coverage_permille=matched.get("anchor_coverage_permille"),
+        anchors_matched=tuple(matched.get("anchors_matched", ())),
+        anchors_missing=tuple(matched.get("anchors_missing", ())),
+        anchors_total=matched.get("anchors_total"),
     )
 
 

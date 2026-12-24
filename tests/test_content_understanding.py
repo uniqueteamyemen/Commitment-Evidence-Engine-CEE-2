@@ -56,3 +56,28 @@ class ContentFrameTests(TestCase):
         self.assertEqual(result["core_overlap"], 1.0)
         self.assertIn("fraud", result["matched_tokens"])
         self.assertEqual(result["missing_tokens"], [])
+
+    def test_negation_is_compared_on_matching_sentences_not_whole_text(self):
+        # Whole-text booleans would both be True (each text has one negated
+        # sentence), but the matched sentences disagree.
+        claim = build_content_frame("The service was not interrupted. It was fast.")
+        source = build_content_frame("The service was interrupted. It was never slow.")
+        result = match_frames(claim, source)
+        self.assertTrue(result["claim_negated"])
+        self.assertTrue(result["source_negated"])
+        self.assertFalse(result["negation_agrees"])
+        self.assertEqual(len(result["negation_pairs"]), 1)
+        self.assertFalse(result["negation_pairs"][0]["agrees"])
+
+    def test_negation_agrees_between_matching_negated_sentences(self):
+        claim = build_content_frame("The service was not interrupted. Costs were low.")
+        source = build_content_frame("The service was not interrupted. Revenue rose.")
+        result = match_frames(claim, source)
+        self.assertTrue(result["negation_agrees"])
+
+    def test_unmatched_negated_sentence_leaves_negation_unresolved(self):
+        claim = build_content_frame("The service was not interrupted. Zzzz qqqq.")
+        source = build_content_frame("Completely unrelated text.")
+        result = match_frames(claim, source)
+        self.assertIsNone(result["negation_agrees"])
+        self.assertTrue(result["negation_unresolved_sentences"])
