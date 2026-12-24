@@ -129,6 +129,39 @@ class ExtractionAdapterTests(unittest.TestCase):
         self.assertTrue(claim.value.endswith(".4"))
         self.assertNotIn("3. Heading", claim.value)
 
+    def test_pdf_sentence_splits_after_attached_citation_marker(self):
+        text = "First sentence ends.3 Second sentence ends.4\n"
+
+        class FakePage:
+            images = []
+            hyperlinks = []
+
+            def extract_text(self):
+                return text
+
+            def find_tables(self):
+                return []
+
+            def extract_words(self):
+                return []
+
+        class FakePdf:
+            pages = [FakePage()]
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, exc_type, exc, traceback):
+                return False
+
+        with patch("pdfplumber.open", return_value=FakePdf()):
+            result = extract(b"%PDF-test", "markers.pdf", "application/pdf")
+
+        sentences = [
+            item.value for item in result.segments if item.kind == "pdf_page_sentence"
+        ]
+        self.assertEqual(sentences, ["First sentence ends.3", "Second sentence ends.4"])
+
     def test_pdf_table_locator_includes_page_and_bounding_region(self):
         class FakeTable:
             bbox = (10.5, 20.25, 300.75, 400.125)
