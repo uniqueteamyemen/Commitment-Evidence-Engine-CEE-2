@@ -8,6 +8,7 @@ from cee.extraction.reference_list import (
     _extract_url,
     extract_inline_citations,
     extract_reference_entries,
+    link_sentence_citations,
     parse_reference_list,
 )
 
@@ -186,6 +187,23 @@ class InlineCitationTests(unittest.TestCase):
         citations = extract_inline_citations("\u062F.99", [])
         self.assertEqual(citations[0]["linked"], False)
         self.assertIsNone(citations[0]["reference"])
+
+    def test_sentence_citations_are_linked_to_entry_and_url(self):
+        sentences = [
+            "مقدمة عامة عن المخاطر.",
+            "تواجه الشركات غير المصرح بها ارتفاعاً في الارتجاعات.4",
+            "وتذكر دراسة أخرى النتائج.19",
+        ]
+        entries = [
+            {"number": 4, "title": "Ref 4", "url": "https://example.com/4", "status": "ok"},
+            {"number": 19, "title": "Ref 19", "url": "https://example.com/19", "status": "ok"},
+        ]
+        links = link_sentence_citations(sentences, entries)
+        self.assertEqual([link["number"] for link in links], [4, 19])
+        self.assertEqual(links[0]["sentence_index"], 1)
+        self.assertEqual(links[0]["url"], "https://example.com/4")
+        self.assertEqual(links[1]["sentence_index"], 2)
+        self.assertEqual(links[1]["title"], "Ref 19")
 
 
 if __name__ == "__main__":

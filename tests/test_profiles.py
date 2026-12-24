@@ -208,6 +208,52 @@ class ResearchMatcherTests(unittest.TestCase):
         self.assertEqual(result.match_status, "lexically_aligned")
         self.assertEqual(result.coverage_basis, "lexical")
 
+    def test_citation_marker_is_reported_and_excluded_from_anchors(self):
+        claim_text = "تستخدم مؤسسات Plaid Signal للحد من ارتجاعات ACH بنسبة 50% قبل إرسال أمر الخصم.4"
+        result = lexical_match(
+            claim_text,
+            "Plaid Signal reduces ACH returns by up to 50%",
+            stop_words=(),
+        )
+        self.assertEqual(result["citation_marker"]["value"], "4")
+        marker = result["citation_marker"]
+        self.assertEqual(claim_text[marker["start_offset"]:marker["end_offset"]], "4")
+        self.assertEqual(result["anchors_total"], 4)
+        self.assertEqual(result["anchors_matched"], ["50", "ach", "plaid", "signal"])
+        self.assertEqual(result["anchors_missing"], [])
+        self.assertNotIn("4", result["matched_tokens"] + result["missing_tokens"])
+
+    def test_review_exposes_negation_fields_on_official_result(self):
+        result = review_claim_source(
+            claim_id="claim:negfields",
+            claim_text="Study reported 420 participants",
+            source=self.valid_source,
+            source_text="Study reported 420 participants in the cohort.",
+        )
+        self.assertIs(result.negation_agrees, True)
+        self.assertGreaterEqual(len(result.negation_pairs), 1)
+        self.assertEqual(result.negation_unresolved_sentences, ())
+        payload = result.to_dict()
+        self.assertIn("negation_pairs", payload)
+        self.assertIn("negation_agrees", payload)
+        self.assertIn("negation_unresolved_sentences", payload)
+
+    def test_ghayr_sentence_is_not_assessed_and_marker_is_reported(self):
+        claim_text = "Plaid Signal يقلل الارتجاعات غير المصرح بها.4"
+        result = review_claim_source(
+            claim_id="claim:ghayr-idiom",
+            claim_text=claim_text,
+            source=self.valid_source,
+            source_text="Plaid Signal reduces unauthorized returns",
+        )
+        self.assertIsNone(result.negation_agrees)
+        self.assertTrue(result.negation_not_assessed_sentences)
+        self.assertEqual(result.citation_marker["value"], "4")
+        self.assertEqual(
+            claim_text[result.citation_marker["start_offset"]:result.citation_marker["end_offset"]],
+            "4",
+        )
+
     def test_empty_source_returns_no_percentage(self):
         source = SourceObservation(
             source_id="source:empty",

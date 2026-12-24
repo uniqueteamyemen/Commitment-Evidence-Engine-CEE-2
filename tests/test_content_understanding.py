@@ -30,6 +30,24 @@ class ContentFrameTests(TestCase):
         ):
             self.assertFalse(build_content_frame(text).negation, text)
 
+    def test_arabic_idiomatic_ghayr_is_not_sentence_negation(self):
+        frame = build_content_frame("المرتجعات غير المصرح بها مرتفعة")
+        self.assertFalse(frame.negation)
+        self.assertEqual(frame.negated_sentences, ())
+        self.assertTrue(frame.negation_not_assessed_sentences)
+
+    def test_arabic_lam_reduction_is_still_negation(self):
+        frame = build_content_frame("لم يخفض التكاليف")
+        self.assertTrue(frame.negation)
+        self.assertIn("لم يخفض التكاليف", frame.negated_sentences)
+
+    def test_english_un_and_non_prefixed_words_are_not_sentence_negation(self):
+        frame = build_content_frame(
+            "The report cites unauthorized transactions and non-compliant activity."
+        )
+        self.assertFalse(frame.negation)
+        self.assertEqual(frame.negated_sentences, ())
+
     def test_quantities_and_years_are_extracted(self):
         frame = build_content_frame("420 boxes shipped to Aden in 2025, 3.5% growth.")
         self.assertIn(("420", "boxes"), frame.quantities)
@@ -81,3 +99,16 @@ class ContentFrameTests(TestCase):
         result = match_frames(claim, source)
         self.assertIsNone(result["negation_agrees"])
         self.assertTrue(result["negation_unresolved_sentences"])
+
+    def test_low_token_overlap_leaves_negation_unresolved(self):
+        claim = build_content_frame("The service was not interrupted.")
+        source = build_content_frame("The service was unavailable.")
+        result = match_frames(claim, source)
+        self.assertIsNone(result["negation_agrees"])
+
+    def test_ghayr_sentence_leaves_negation_not_assessed_in_match(self):
+        claim = build_content_frame("Plaid Signal يقلل الارتجاعات غير المصرح بها")
+        source = build_content_frame("Plaid Signal reduces unauthorized returns")
+        result = match_frames(claim, source)
+        self.assertIsNone(result["negation_agrees"])
+        self.assertTrue(result["negation_not_assessed_sentences"])

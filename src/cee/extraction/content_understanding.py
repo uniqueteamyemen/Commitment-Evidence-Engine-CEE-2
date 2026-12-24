@@ -19,7 +19,10 @@ _NEGATION_EN = {
     "can't", "won't", "doesn't", "didn't", "isn't", "aren't", "nor", "none",
     "fail", "fails", "failed",
 }
-_NEGATION_AR = {"لا", "لم", "لن", "غير", "بدون", "ليس", "ليست", "ما"}
+# "غير" is an idiomatic lexical negator inside a phrase (غير المصرح بها =
+# unauthorized), not sentence-polarity negation; it is tracked separately.
+_NEGATION_AR = {"لا", "لم", "لن", "بدون", "ليس", "ليست", "ما"}
+_AR_LEXICAL_NEGATION = "غير"
 _EXCEPTION_EN = {"except", "unless", "excluding", "other than", "apart from", "save for"}
 _EXCEPTION_AR = {"إلا", "باستثناء", "فيما عدا", "عدا", "سوى"}
 
@@ -51,11 +54,13 @@ class ContentFrame:
     years: tuple[str, ...]
     entities: tuple[str, ...]
     core_tokens: tuple[str, ...]
+    negation_not_assessed_sentences: tuple[str, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "negation": self.negation,
             "negated_sentences": list(self.negated_sentences),
+            "negation_not_assessed_sentences": list(self.negation_not_assessed_sentences),
             "exceptions": list(self.exceptions),
             "quantities": [list(item) for item in self.quantities],
             "years": list(self.years),
@@ -88,12 +93,12 @@ def build_content_frame(text: str) -> ContentFrame:
         raise TypeError("text must be a string")
     low = text.lower()
     # Negation is per-sentence, not one boolean for the whole text: a page may
-    # contain one negated sentence among many affirmative ones.
-    sentences = [s for s in _SENTENCE_SPLIT.split(text) if s.strip()]
-    negated_sentences = tuple(
-        s.strip() for s in sentences
-        if _contains_any_word(s, _NEGATION_EN) or _contains_any_word(s, _NEGATION_AR)
-    )
+    # contain one negated sentence among many affirmative ones. Sentences with
+    # idiomatic «غير + noun/adjective» are marked not-assessed instead of
+    # polarity-negated.
+    sentence_frames = _sentence_frames(text)
+    negated_sentences = tuple(f["text"] for f in sentence_frames if f["negated"] is True)
+    not_assessed = tuple(f["text"] for f in sentence_frames if not f["negation_assessed"])
     negation = bool(negated_sentences)
     exceptions = _extract_exceptions(text)
     quantities = tuple((m.group(1).replace(" ", "").replace(",", ""), m.group(2)) for m in _NUMBER_RE.finditer(text))
@@ -103,9 +108,13 @@ def build_content_frame(text: str) -> ContentFrame:
     core = tuple(dict.fromkeys(t for t in tokens if t not in _STOP and t not in _NEGATION_EN and t not in _NEGATION_AR))
     return ContentFrame(
         text=text, negation=negation, negated_sentences=negated_sentences,
+        negation_not_assessed_sentences=not_assessed,
         exceptions=exceptions, quantities=quantities,
         years=years, entities=entities, core_tokens=core,
     )
+
+
+NEGATION_MIN_SHARED_TOKENS = 2
 
 
 def _sentence_frames(text: str) -> list[dict[str, Any]]:
@@ -114,12 +123,33 @@ def _sentence_frames(text: str) -> list[dict[str, Any]]:
         sentence = sentence.strip()
         if not sentence:
             continue
+        token_list = _TOKEN_RE.findall(sentence.lower())
         tokens = frozenset(
-            token for token in _TOKEN_RE.findall(sentence.lower())
+            token for token in token_list
             if token not in _STOP and token not in _NEGATION_EN and token not in _NEGATION_AR
         )
-        negated = _contains_any_word(sentence, _NEGATION_EN) or _contains_any_word(sentence, _NEGATION_AR)
-        frames.append({"text": sentence, "tokens": tokens, "negated": negated})
+        polarity_negated = (
+            _contains_any_word(sentence, _NEGATION_EN)
+            or _contains_any_word(sentence, _NEGATION_AR)
+        )
+        lexical_non = _AR_LEXICAL_NEGATION in token_list
+        if polarity_negated:
+            negated: bool | None = True
+            assessed = True
+        elif lexical_non:
+            # «غير + صفة/اسم» (e.g. غير المصرح بها = unauthorized) is an
+            # idiomatic lexical negator inside the phrase, not sentence polarity.
+            negated = None
+            assessed = False
+        else:
+            negated = False
+            assessed = True
+        frames.append({
+            "text": sentence,
+            "tokens": tokens,
+            "negated": negated,
+            "negation_assessed": assessed,
+        })
     return frames
 
 
@@ -127,8 +157,10 @@ def match_frames(claim: ContentFrame, source: ContentFrame) -> dict[str, Any]:
     """Structural match; complements (never replaces) lexical match.
 
     Negation is compared only between matched sentence pairs, never as one
-    whole-text boolean. Unmatched negated claim sentences leave the negation
-    verdict unresolved (None) rather than silently agreeing.
+    whole-text boolean. A sentence pair needs at least NEGATION_MIN_SHARED_TOKENS
+    shared tokens; low-overlap pairs, unmatched negated claim sentences, and
+    sentences with idiomatic «غير» negation leave negation_agrees unresolved
+    (None) rather than producing a false result.
     """
     claim_core = set(claim.core_tokens)
     source_core = set(source.core_tokens)
@@ -148,11 +180,14 @@ def match_frames(claim: ContentFrame, source: ContentFrame) -> dict[str, Any]:
     source_sentences = _sentence_frames(source.text)
     negation_pairs: list[dict[str, Any]] = []
     unmatched_negated: list[str] = []
+    not_assessed: list[str] = []
     for claim_sentence in claim_sentences:
         tokens = claim_sentence["tokens"]
         if not tokens:
-            if claim_sentence["negated"]:
+            if claim_sentence["negated"] is True:
                 unmatched_negated.append(claim_sentence["text"])
+            elif not claim_sentence["negation_assessed"]:
+                not_assessed.append(claim_sentence["text"])
             continue
         best = None
         best_overlap = 0
@@ -161,9 +196,14 @@ def match_frames(claim: ContentFrame, source: ContentFrame) -> dict[str, Any]:
             if common > best_overlap:
                 best_overlap = common
                 best = source_sentence
-        if best is None or best_overlap == 0:
-            if claim_sentence["negated"]:
+        if best is None or best_overlap < NEGATION_MIN_SHARED_TOKENS:
+            if claim_sentence["negated"] is True:
                 unmatched_negated.append(claim_sentence["text"])
+            elif not claim_sentence["negation_assessed"]:
+                not_assessed.append(claim_sentence["text"])
+            continue
+        if not claim_sentence["negation_assessed"] or not best["negation_assessed"]:
+            not_assessed.append(claim_sentence["text"])
             continue
         negation_pairs.append({
             "claim_sentence": claim_sentence["text"],
@@ -173,7 +213,8 @@ def match_frames(claim: ContentFrame, source: ContentFrame) -> dict[str, Any]:
             "source_negated": best["negated"],
             "agrees": claim_sentence["negated"] == best["negated"],
         })
-    if unmatched_negated or not negation_pairs:
+
+    if unmatched_negated or not_assessed or not negation_pairs:
         negation_agrees = None
     else:
         negation_agrees = all(pair["agrees"] for pair in negation_pairs)
@@ -185,6 +226,7 @@ def match_frames(claim: ContentFrame, source: ContentFrame) -> dict[str, Any]:
         "negation_agrees": negation_agrees,
         "negation_pairs": negation_pairs[:10],
         "negation_unresolved_sentences": unmatched_negated[:10],
+        "negation_not_assessed_sentences": not_assessed[:10],
         "claim_negated": claim.negation,
         "source_negated": source.negation,
         "quantity_overlap": quantity_overlap,

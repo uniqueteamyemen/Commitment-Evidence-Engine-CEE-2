@@ -524,6 +524,14 @@ class CommitmentProfileRunIntegrationTests(unittest.TestCase):
             result_payload["assessment_boundary"],
             "lexical_alignment_only_not_entailment",
         )
+        # Sentence-scoped negation fields must be part of the persisted official
+        # run output (not a separate script).
+        self.assertIn("negation_pairs", result_payload)
+        self.assertIn("negation_agrees", result_payload)
+        self.assertIn("negation_unresolved_sentences", result_payload)
+        self.assertIs(result_payload["negation_agrees"], True)
+        self.assertGreaterEqual(len(result_payload["negation_pairs"]), 1)
+        self.assertIsNone(result_payload["citation_marker"])
         self.assertEqual(
             set(created["result"]["evidence_ids"]),
             {claim_evidence_id, source_evidence["evidence_id"]},
