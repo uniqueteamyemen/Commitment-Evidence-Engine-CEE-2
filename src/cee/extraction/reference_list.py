@@ -150,3 +150,32 @@ def extract_inline_citations(body_text: str, reference_entries: list[dict[str, A
             "reference": by_number.get(number),
         })
     return citations
+
+
+def link_sentence_citations(
+    sentences: list[Any], reference_entries: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Automatically link each sentence's inline marker to its reference entry/URL.
+
+    ``sentences`` may be plain strings or objects with a ``value`` attribute
+    (e.g. pdf_page_sentence segments). Returns one link per marker found, with
+    the sentence index, marker number and the linked reference title/url/status.
+    """
+    links: list[dict[str, Any]] = []
+    for index, sentence in enumerate(sentences):
+        value = getattr(sentence, "value", sentence)
+        if not isinstance(value, str) or not value.strip():
+            continue
+        for citation in extract_inline_citations(value, reference_entries):
+            reference = citation.get("reference") or {}
+            links.append({
+                "sentence_index": index,
+                "sentence": value,
+                "number": citation["number"],
+                "char_offset": citation["char_offset"],
+                "linked": citation["linked"],
+                "title": reference.get("title"),
+                "url": reference.get("url"),
+                "status": reference.get("status"),
+            })
+    return links

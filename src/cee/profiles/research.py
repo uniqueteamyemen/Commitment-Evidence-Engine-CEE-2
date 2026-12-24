@@ -45,6 +45,29 @@ DEFAULT_STOP_WORDS = frozenset({
 TOKEN_PATTERN = re.compile(r"[A-Za-z][A-Za-z0-9-]{2,}|[\u0600-\u06ff]{3,}|\b\d+(?:-\d+)?\b")
 NUMBER_PATTERN = re.compile(r"\b\d+(?:-\d+)?\b")
 LATIN_WORD_PATTERN = re.compile(r"[A-Za-z][A-Za-z0-9-]*")
+_CITATION_MARKER_RE = re.compile(r"[\u0600-\u06ff]\.(\d{1,2})(?!\d)")
+
+
+def extract_citation_markers(text: str) -> list[dict[str, Any]]:
+    """Locate inline citation markers like ``الخصم.4`` (value + digit offsets)."""
+    if not isinstance(text, str):
+        return []
+    markers = []
+    for match in _CITATION_MARKER_RE.finditer(text):
+        markers.append({
+            "value": match.group(1),
+            "start_offset": match.start(1),
+            "end_offset": match.end(1),
+        })
+    return markers
+
+
+def _blank_citation_markers(text: str) -> str:
+    """Blank out citation digits (keeps string length/offsets unchanged)."""
+    return _CITATION_MARKER_RE.sub(
+        lambda m: m.group(0)[:m.start(1) - m.start(0)] + " " * len(m.group(1)),
+        text,
+    )
 
 
 @dataclass(frozen=True)
@@ -64,6 +87,12 @@ class ClaimSourceMatch:
     anchors_matched: tuple[str, ...] = ()
     anchors_missing: tuple[str, ...] = ()
     anchors_total: int | None = None
+    citation_marker: dict[str, Any] | None = None
+    citation_markers: tuple[dict[str, Any], ...] = ()
+    negation_pairs: tuple[dict[str, Any], ...] = ()
+    negation_agrees: bool | None = None
+    negation_unresolved_sentences: tuple[str, ...] = ()
+    negation_not_assessed_sentences: tuple[str, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -85,6 +114,12 @@ class ClaimSourceMatch:
             "anchors_matched": list(self.anchors_matched),
             "anchors_missing": list(self.anchors_missing),
             "anchors_total": self.anchors_total,
+            "citation_marker": self.citation_marker,
+            "citation_markers": list(self.citation_markers),
+            "negation_pairs": list(self.negation_pairs),
+            "negation_agrees": self.negation_agrees,
+            "negation_unresolved_sentences": list(self.negation_unresolved_sentences),
+            "negation_not_assessed_sentences": list(self.negation_not_assessed_sentences),
         }
 
 
@@ -116,16 +151,20 @@ def lexical_match(
         raise ValueError("source_text must be non-empty")
 
     stop_words = tuple(stop_words)
-    claim_tokens = tokenize(claim_text, stop_words)
+    markers = extract_citation_markers(claim_text)
+    # A citation marker (e.g. الخصم.4) is a pointer, not content; blank the
+    # digits before tokenising so it never counts as an anchor or token.
+    cleaned_claim = _blank_citation_markers(claim_text)
+    claim_tokens = tokenize(cleaned_claim, stop_words)
     present = tokenize(source_text, stop_words)
     cross_lingual = _has_arabic(claim_text) != _has_arabic(source_text)
 
-    numeric_anchors = sorted(set(NUMBER_PATTERN.findall(claim_text)))
+    numeric_anchors = sorted(set(NUMBER_PATTERN.findall(cleaned_claim)))
     source_numbers = set(NUMBER_PATTERN.findall(source_text))
     missing_numbers = [number for number in numeric_anchors if number not in source_numbers]
 
     # Kept compatible with the Obama Evidence Gate's phrase-anchor rule.
-    words = LATIN_WORD_PATTERN.findall(claim_text)
+    words = LATIN_WORD_PATTERN.findall(cleaned_claim)
     source_fold = source_text.casefold()
     phrase_anchor = ""
     for size in (7, 6, 5, 4, 3):
@@ -160,6 +199,8 @@ def lexical_match(
             "missing_tokens": missing_anchors[:30],
             "missing_numeric_anchors": missing_numbers,
             "phrase_anchor": phrase_anchor or None,
+            "citation_marker": markers[0] if markers else None,
+            "citation_markers": markers,
         }
 
     required = claim_tokens
@@ -173,6 +214,8 @@ def lexical_match(
         "missing_tokens": missing[:30],
         "missing_numeric_anchors": missing_numbers,
         "phrase_anchor": phrase_anchor or None,
+        "citation_marker": markers[0] if markers else None,
+        "citation_markers": markers,
     }
 
 
@@ -193,14 +236,20 @@ def review_claim_source(
         raise ValueError("claim_text must be non-empty")
 
     text = source_text or ""
+    markers = extract_citation_markers(claim_text)
+    marker_fields = {
+        "citation_marker": markers[0] if markers else None,
+        "citation_markers": tuple(markers),
+    }
     if source.outcome in {SourceOutcome.NOT_CHECKED, SourceOutcome.UNAVAILABLE, SourceOutcome.FETCH_FAILED, SourceOutcome.EXTRACTION_FAILED}:
         if text.strip():
             raise ValueError("source text cannot be supplied when source was not available")
         return ClaimSourceMatch(
             claim_id, source.source_id, source.outcome.value, source.outcome.value,
-            None, (), tuple(sorted(tokenize(claim_text, stop_words))),
-            tuple(sorted(set(NUMBER_PATTERN.findall(claim_text)))), None,
+            None, (), tuple(sorted(tokenize(_blank_citation_markers(claim_text), stop_words))),
+            tuple(sorted(set(NUMBER_PATTERN.findall(_blank_citation_markers(claim_text))))), None,
             coverage_basis="not_available",
+            **marker_fields,
         )
 
     if source.outcome == SourceOutcome.EMPTY:
@@ -208,9 +257,10 @@ def review_claim_source(
             raise ValueError("source_empty cannot carry extracted text")
         return ClaimSourceMatch(
             claim_id, source.source_id, source.outcome.value, "source_empty",
-            None, (), tuple(sorted(tokenize(claim_text, stop_words))),
-            tuple(sorted(set(NUMBER_PATTERN.findall(claim_text)))), None,
+            None, (), tuple(sorted(tokenize(_blank_citation_markers(claim_text), stop_words))),
+            tuple(sorted(set(NUMBER_PATTERN.findall(_blank_citation_markers(claim_text))))), None,
             coverage_basis="not_available",
+            **marker_fields,
         )
 
     if not text.strip():
@@ -224,6 +274,13 @@ def review_claim_source(
         match_status = "anchors_only"
     else:
         match_status = _match_status(matched["lexical_coverage_permille"])
+
+    # Sentence-scoped structural check (negation, etc.) on the official path.
+    from ..extraction.content_understanding import build_content_frame, match_frames
+    frames = match_frames(
+        build_content_frame(" ".join(claim_text.split())),
+        build_content_frame(" ".join(text.split())),
+    )
     return ClaimSourceMatch(
         claim_id=claim_id,
         source_id=source.source_id,
@@ -239,6 +296,12 @@ def review_claim_source(
         anchors_matched=tuple(matched.get("anchors_matched", ())),
         anchors_missing=tuple(matched.get("anchors_missing", ())),
         anchors_total=matched.get("anchors_total"),
+        citation_marker=marker_fields["citation_marker"],
+        citation_markers=marker_fields["citation_markers"],
+        negation_pairs=tuple(frames.get("negation_pairs", ())),
+        negation_agrees=frames.get("negation_agrees"),
+        negation_unresolved_sentences=tuple(frames.get("negation_unresolved_sentences", ())),
+        negation_not_assessed_sentences=tuple(frames.get("negation_not_assessed_sentences", ())),
     )
 
 
