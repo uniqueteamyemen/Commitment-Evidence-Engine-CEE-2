@@ -108,8 +108,28 @@ def build_content_frame(text: str) -> ContentFrame:
     )
 
 
+def _sentence_frames(text: str) -> list[dict[str, Any]]:
+    frames: list[dict[str, Any]] = []
+    for sentence in _SENTENCE_SPLIT.split(text):
+        sentence = sentence.strip()
+        if not sentence:
+            continue
+        tokens = frozenset(
+            token for token in _TOKEN_RE.findall(sentence.lower())
+            if token not in _STOP and token not in _NEGATION_EN and token not in _NEGATION_AR
+        )
+        negated = _contains_any_word(sentence, _NEGATION_EN) or _contains_any_word(sentence, _NEGATION_AR)
+        frames.append({"text": sentence, "tokens": tokens, "negated": negated})
+    return frames
+
+
 def match_frames(claim: ContentFrame, source: ContentFrame) -> dict[str, Any]:
-    """Structural match; complements (never replaces) lexical match."""
+    """Structural match; complements (never replaces) lexical match.
+
+    Negation is compared only between matched sentence pairs, never as one
+    whole-text boolean. Unmatched negated claim sentences leave the negation
+    verdict unresolved (None) rather than silently agreeing.
+    """
     claim_core = set(claim.core_tokens)
     source_core = set(source.core_tokens)
     matched = sorted(claim_core & source_core)
@@ -123,11 +143,48 @@ def match_frames(claim: ContentFrame, source: ContentFrame) -> dict[str, Any]:
         exc for exc in claim.exceptions
         if any(word in source_low for word in exc.split() if len(word) >= 3)
     ]
+
+    claim_sentences = _sentence_frames(claim.text)
+    source_sentences = _sentence_frames(source.text)
+    negation_pairs: list[dict[str, Any]] = []
+    unmatched_negated: list[str] = []
+    for claim_sentence in claim_sentences:
+        tokens = claim_sentence["tokens"]
+        if not tokens:
+            if claim_sentence["negated"]:
+                unmatched_negated.append(claim_sentence["text"])
+            continue
+        best = None
+        best_overlap = 0
+        for source_sentence in source_sentences:
+            common = len(tokens & source_sentence["tokens"])
+            if common > best_overlap:
+                best_overlap = common
+                best = source_sentence
+        if best is None or best_overlap == 0:
+            if claim_sentence["negated"]:
+                unmatched_negated.append(claim_sentence["text"])
+            continue
+        negation_pairs.append({
+            "claim_sentence": claim_sentence["text"],
+            "source_sentence": best["text"],
+            "shared_tokens": best_overlap,
+            "claim_negated": claim_sentence["negated"],
+            "source_negated": best["negated"],
+            "agrees": claim_sentence["negated"] == best["negated"],
+        })
+    if unmatched_negated or not negation_pairs:
+        negation_agrees = None
+    else:
+        negation_agrees = all(pair["agrees"] for pair in negation_pairs)
+
     return {
         "core_overlap": round(overlap, 3),
         "matched_tokens": matched[:40],
         "missing_tokens": missing[:40],
-        "negation_agrees": claim.negation == source.negation,
+        "negation_agrees": negation_agrees,
+        "negation_pairs": negation_pairs[:10],
+        "negation_unresolved_sentences": unmatched_negated[:10],
         "claim_negated": claim.negation,
         "source_negated": source.negation,
         "quantity_overlap": quantity_overlap,
