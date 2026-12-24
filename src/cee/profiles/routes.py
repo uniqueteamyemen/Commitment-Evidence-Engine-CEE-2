@@ -221,7 +221,7 @@ def build_profile_run_router(
             profile_input: dict[str, Any],
             coverage_contract: Any = None,
         ) -> dict[str, Any]:
-            allowed = {"claim_evidence_id", "source_evidence_id"}
+            allowed = {"claim_evidence_id", "source_evidence_id", "understanding"}
             extra = set(profile_input) - allowed
             if extra:
                 raise ProfileRunnerInputContractError(
@@ -247,6 +247,7 @@ def build_profile_run_router(
                 claim_evidence_id=claim_id,
                 source_evidence_id=source_id,
                 as_of=as_of,
+                understanding=profile_input.get("understanding"),
             )
 
         registry.register(
@@ -254,8 +255,8 @@ def build_profile_run_router(
             profile_version=get_profile(research_service.PROFILE_ID).version,
             input_contract={
                 "required": ["claim_evidence_id", "source_evidence_id"],
-                "optional": [],
-                "description": "Two accepted evidence IDs; text is reloaded from verified extraction lineage on the server.",
+                "optional": ["understanding"],
+                "description": "Two accepted evidence IDs; text is reloaded from verified extraction lineage on the server. Optional sealed claim/source understanding artifacts add a deterministic field comparison.",
             },
             execution_mode="short_sync",
             coverage_policy="not_required",

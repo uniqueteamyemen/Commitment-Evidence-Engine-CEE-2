@@ -78,6 +78,7 @@ class ResearchProfileRunService:
         claim_evidence_id: str,
         source_evidence_id: str,
         as_of: datetime | str,
+        understanding: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         software_commit_sha = self._validate_software_commit()
         if not isinstance(claim_evidence_id, str) or not claim_evidence_id.strip():
@@ -179,6 +180,12 @@ class ResearchProfileRunService:
             # Keep the single accepted segment as a safe fallback.
             pass
 
+        if understanding is not None:
+            from .frozen_understanding import verify_understanding_pair
+            verify_understanding_pair(
+                understanding, claim_text=claim_text, source_text=source_text,
+            )
+
         # The matched source is the accepted evidence record itself. This observation
         # describes what this run consumed; it is not a claim that the whole external
         # source was completely captured. The underlying acquisition outcome is kept
@@ -257,6 +264,8 @@ class ResearchProfileRunService:
             "evidence": evidence_snapshot,
             "as_of": evaluated_at,
         }
+        if understanding is not None:
+            profile_input["understanding"] = understanding
         profile_input_bytes = canonical_bytes(profile_input)
         profile_input_sha256 = hashlib.sha256(profile_input_bytes).hexdigest()
         profile_input_snapshot = json.loads(profile_input_bytes.decode("utf-8"))
@@ -272,6 +281,7 @@ class ResearchProfileRunService:
             source_text=source_text,
             as_of=evaluated_at,
             evidence_ids=(claim_evidence_id, source_evidence_id),
+            understanding=understanding,
         )
         result = seal_assessment(replace(
             result,

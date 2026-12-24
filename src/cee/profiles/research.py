@@ -315,6 +315,7 @@ def assess_research_claim_source(
     as_of: str,
     evidence_ids: tuple[str, ...] = (),
     stop_words: Iterable[str] = DEFAULT_STOP_WORDS,
+    understanding: dict[str, Any] | None = None,
 ) -> AssessmentEnvelope:
     """Build a universal, hash-sealed assessment envelope for one source link."""
     if source.checked_at is not None:
@@ -346,11 +347,28 @@ def assess_research_claim_source(
         "source_text_sha256": hashlib.sha256(source_text.encode("utf-8")).hexdigest() if source_text else None,
         "stop_words": sorted({word.casefold() for word in stop_words}),
     }
-    input_sha = sha256_hex(source_payload)
+    result_payload = match.to_dict()
     limitations = (
         "Lexical token coverage is not semantic entailment, factual accuracy, source authority, or calibrated confidence.",
         "A human reviewer must inspect source context, methods, counterevidence, and whether the source logically supports the claim.",
     )
+    warnings: tuple[str, ...] = ("source claim support is not decided by lexical matching alone",)
+    if understanding is not None:
+        from .frozen_understanding import evaluate_frozen_understanding
+        if source_text is None:
+            raise ValueError("frozen understanding requires available source_text")
+        result_payload["understanding"] = evaluate_frozen_understanding(
+            understanding, claim_text=claim_text, source_text=source_text,
+        )
+        source_payload["understanding_sha256"] = sha256_hex(understanding)
+        warnings = warnings + (
+            "frozen field comparison is deterministic over model-produced representations; "
+            "the engine verifies seals and comparison only, not the correctness of the interpretation",
+        )
+        limitations = limitations + (
+            "Frozen understanding artifacts are evidence that can be challenged: a reviewer may reject any field or excerpt.",
+        )
+    input_sha = sha256_hex(source_payload)
     return seal_assessment(AssessmentEnvelope(
         assessment_id=assessment_id,
         profile_id=profile.profile_id,
@@ -358,8 +376,8 @@ def assess_research_claim_source(
         run_status=run_status,
         as_of=as_of,
         input_sha256=input_sha,
-        result_payload=match.to_dict(),
+        result_payload=result_payload,
         evidence_ids=evidence_ids,
-        warnings=("source claim support is not decided by lexical matching alone",),
+        warnings=warnings,
         limitations=limitations,
     ))
