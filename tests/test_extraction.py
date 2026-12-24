@@ -79,6 +79,56 @@ class ExtractionAdapterTests(unittest.TestCase):
             make_pdf("Hello CEE extraction"), "report.pdf", "application/pdf"
         ).to_dict())
 
+    def test_pdf_page_sentences_carry_spans_and_marker_sentence(self):
+        text = (
+            "First sentence ends here. Second sentence spans a line\n"
+            "wrap and ends with marker.4\n"
+            "3. Heading line\n"
+            "● Bullet claim sentence with Plaid Signal at 50%.4\n"
+        )
+
+        class FakePage:
+            images = []
+            hyperlinks = []
+
+            def extract_text(self):
+                return text
+
+            def find_tables(self):
+                return []
+
+            def extract_words(self):
+                return []
+
+        class FakePdf:
+            pages = [FakePage()]
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, exc_type, exc, traceback):
+                return False
+
+        with patch("pdfplumber.open", return_value=FakePdf()):
+            result = extract(b"%PDF-test", "sentences.pdf", "application/pdf")
+
+        page = next(item for item in result.segments if item.kind == "pdf_page_text")
+        sentences = [item for item in result.segments if item.kind == "pdf_page_sentence"]
+        self.assertGreaterEqual(len(sentences), 3)
+        for sentence in sentences:
+            self.assertEqual(sentence.locator_type, "pdf_text_span")
+            self.assertEqual(sentence.locator["page"], 1)
+            self.assertEqual(
+                sentence.value,
+                page.value[
+                    sentence.locator["start_offset"]:sentence.locator["end_offset"]
+                ],
+            )
+        claim = next(item for item in sentences if "Plaid Signal" in item.value)
+        self.assertTrue(claim.value.startswith("● Bullet claim"))
+        self.assertTrue(claim.value.endswith(".4"))
+        self.assertNotIn("3. Heading", claim.value)
+
     def test_pdf_table_locator_includes_page_and_bounding_region(self):
         class FakeTable:
             bbox = (10.5, 20.25, 300.75, 400.125)

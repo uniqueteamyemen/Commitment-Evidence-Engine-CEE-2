@@ -143,6 +143,83 @@ def _decode_text(data: bytes) -> tuple[str, str, bool]:
         raise UnreadableDocumentError("Text encoding could not be identified.") from exc
 
 
+_PDF_HEADING_RE = re.compile(r"\d{1,2}\.\s")
+
+
+def _pdf_sentence_spans(text: str) -> list[tuple[int, int]]:
+    """Return ``(start, end)`` character spans of sentences in a page text.
+
+    Line wraps are soft whitespace; hard boundaries are a blank line, a bullet
+    (●), a numbered heading (``4. ``), or ``.!?؟۔`` followed by whitespace.
+    ``؛`` and digits after a period (citation markers like ``الخصم.4``) do not
+    split. Spans index the normalized page text exactly.
+    """
+    if not text.strip():
+        return []
+    spans: list[tuple[int, int]] = []
+    n = len(text)
+    i = 0
+    while i < n:
+        while i < n and text[i].isspace():
+            i += 1
+        if i >= n:
+            break
+        start = i
+        j = i
+        end = n
+        while j < n:
+            ch = text[j]
+            if ch == "\n":
+                k = j + 1
+                while k < n and text[k] in " \t":
+                    k += 1
+                hard = False
+                if k < n and text[k] == "●":
+                    hard = True
+                elif k < n and text[k] == "\n":
+                    hard = True
+                elif k < n and _PDF_HEADING_RE.match(text, k):
+                    hard = True
+                if hard:
+                    end = j
+                    break
+                j += 1
+                continue
+            if ch in ".!?؟۔":
+                nxt = text[j + 1] if j + 1 < n else ""
+                if nxt == "" or nxt.isspace():
+                    end = j + 1
+                    j += 1
+                    break
+            j += 1
+        while end > start and text[end - 1].isspace():
+            end -= 1
+        if end > start:
+            spans.append((start, end))
+        i = max(j, start + 1)
+    return spans
+
+
+def _add_pdf_page_sentences(collector, text: str, page_index: int, text_meta: dict) -> None:
+    for sentence_index, (start, end) in enumerate(_pdf_sentence_spans(text), start=1):
+        sentence_meta = dict(text_meta)
+        sentence_meta["sentence_index"] = sentence_index
+        collector.add(
+            "pdf_page_sentence",
+            text[start:end],
+            {
+                "page": page_index,
+                "page_index": page_index - 1,
+                "sentence_index": sentence_index,
+                "start_offset": start,
+                "end_offset": end,
+                "offset_unit": "unicode_code_points",
+                "text_length": end - start,
+            },
+            sentence_meta,
+        )
+
+
 def _hyperlink_citation_segments(page, page_index: int) -> list[dict]:
     """Pair each URI link annotation with the words it covers, preserving the citation-to-source link."""
     try:
@@ -198,8 +275,9 @@ def _hyperlink_citation_segments(page, page_index: int) -> list[dict]:
 
 class PDFExtractor:
     extractor_id = "pdf-text"
+    # 1.2.0 adds pdf_page_sentence segments with page + start/end offsets.
     # 1.1.0 adds pdf_citation_link segments that pair a hyperlinked span's text with its URI.
-    version = "1.1.0"
+    version = "1.2.0"
     runtime_dependencies = (
         "pdfplumber", "pdfminer.six", "Pillow", "pypdfium2",
         "cryptography", "cffi", "pycparser", "charset-normalizer",
@@ -245,6 +323,7 @@ class PDFExtractor:
                             {"page": page_index, "page_index": page_index - 1},
                             text_meta,
                         )
+                        _add_pdf_page_sentences(collector, page_text, page_index, text_meta)
                     try:
                         table_objects = page.find_tables() or []
                     except Exception as exc:
@@ -316,6 +395,7 @@ class PDFExtractor:
                                         {"page": page_index, "page_index": page_index - 1},
                                         ocr_meta_out,
                                     )
+                                    _add_pdf_page_sentences(collector, recognized, page_index, ocr_meta_out)
                                 else:
                                     warnings.append({"code": "OCR_NO_TEXT", "page": page_index})
                             except Exception as exc:
