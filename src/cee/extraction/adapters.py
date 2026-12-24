@@ -797,6 +797,20 @@ class HTMLExtractor:
             if collector.truncated:
                 break
 
+        # Whole-page text in document order (after script/style/nav/footer
+        # removal) for source-side content understanding. Aggregates title +
+        # headings + text blocks + table cells + link text as one ordered segment.
+        page_text = soup.get_text("\n", strip=True)
+        page_text, _page_mode = normalize_extracted_text(page_text)
+        if page_text:
+            page_meta = {}
+            if _page_mode != "none":
+                page_meta["arabic_normalization"] = _page_mode
+            collector.add(
+                "html_page_text", page_text, {"selector": "body"}, page_meta,
+                locator_type="html_css_selector",
+            )
+
         # A page that loads (200) but yields no meaningful text after removing
         # script/style/nav/footer is a JS-rendered SPA, not readable source text.
         empty_js_spa = not title and headings == 0 and text_blocks == 0 and tables == 0 and links == 0

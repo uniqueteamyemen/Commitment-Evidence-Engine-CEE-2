@@ -290,6 +290,20 @@ class ExtractionAdapterTests(unittest.TestCase):
         for number in ("111", "222", "333", "444"):
             self.assertNotIn(number, all_values)
 
+    def test_html_page_text_aggregates_in_document_order(self):
+        html = (
+            b"<!doctype html><html><head><title>Page Title</title></head>"
+            b"<body><h1>First Heading</h1><p>First paragraph.</p>"
+            b"<p>Second paragraph.</p></body></html>"
+        )
+        result = extract(html, "page.html", "text/html")
+        page = next(item for item in result.segments if item.kind == "html_page_text")
+        self.assertIn("Page Title", page.value)
+        self.assertIn("First Heading", page.value)
+        self.assertIn("First paragraph.", page.value)
+        self.assertIn("Second paragraph.", page.value)
+        self.assertLess(page.value.index("First Heading"), page.value.index("Second paragraph."))
+
     def test_json_decimal_numbers_keep_exact_decimal_text_and_are_canonical(self):
         result = extract(
             b'{"ratio":12.345678901234567890,"integer":12}',
